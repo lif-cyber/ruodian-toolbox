@@ -358,6 +358,7 @@ struct LanScanView: View {
     @State private var localDesc: String = ""
     @State private var didPrepare = false
     @State private var selfIP: UInt32? = nil
+    @State private var webTarget: DeviceWebTarget? = nil
 
     var body: some View {
         ScrollView {
@@ -385,6 +386,8 @@ struct LanScanView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Text("提示：首次使用会弹出“本地网络”权限，请点允许。iOS 无法读取其他设备的 MAC 地址；如果设备开了防火墙、AP 隔离或完全不响应探测，仍可能发现不了。")
                         .font(.caption).foregroundStyle(.secondary)
+                    Text("扫描完成后，点任意一台主机即可在应用内打开它的管理网页（优先 80 端口，其次 443、8080 等，可在网页底部切换地址）。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .card()
 
@@ -392,27 +395,35 @@ struct LanScanView: View {
                     SectionTitle(text: "发现 \(hosts.count) 台在线主机")
                     VStack(spacing: 0) {
                         ForEach(hosts) { h in
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 8) {
-                                    Text(h.ip).font(.system(.body, design: .monospaced).weight(.semibold))
-                                    Spacer()
-                                    Text(h.hint).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Text("发现方式：\(h.methodText)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                if !h.ports.isEmpty {
-                                    Text("开放端口：\(h.ports.map { String($0) }.joined(separator: ", "))")
-                                        .font(.system(.footnote, design: .monospaced))
-                                        .foregroundStyle(.green)
-                                        .textSelection(.enabled)
-                                } else {
-                                    Text("所选端口均未开放")
-                                        .font(.footnote)
+                            Button {
+                                openWeb(h)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(spacing: 8) {
+                                        Text(h.ip).font(.system(.body, design: .monospaced).weight(.semibold))
+                                        Spacer()
+                                        Text(h.hint).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    Text("发现方式：\(h.methodText)　·　点按打开管理网页")
+                                        .font(.caption2)
                                         .foregroundStyle(.secondary)
+                                    if !h.ports.isEmpty {
+                                        Text("开放端口：\(h.ports.map { String($0) }.joined(separator: ", "))")
+                                            .font(.system(.footnote, design: .monospaced))
+                                            .foregroundStyle(.green)
+                                    } else {
+                                        Text("所选端口均未开放")
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.vertical, 9)
+                            .buttonStyle(.plain)
                             if h.id != hosts.last?.id { Divider() }
                         }
                     }
@@ -427,6 +438,29 @@ struct LanScanView: View {
         .navigationTitle("局域网扫描")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { prepare() }
+        .sheet(item: $webTarget) { t in
+            DeviceWebView(target: t)
+        }
+    }
+
+    /// 按 Web 服务可能性从高到低生成候选地址
+    private func webCandidates(ip: String, ports: [UInt16]) -> [URL] {
+        let ordered: [(UInt16, String)] = [(80, "http"), (443, "https"), (8080, "http"), (8443, "https"), (8001, "http"), (8081, "http"), (81, "http"), (88, "http"), (8899, "http"), (8000, "http")]
+        var urls: [URL] = []
+        for (port, scheme) in ordered where ports.contains(port) {
+            let s = (port == 80 || port == 443) ? "\(scheme)://\(ip)" : "\(scheme)://\(ip):\(port)"
+            if let u = URL(string: s), !urls.contains(u) { urls.append(u) }
+        }
+        if let fallback = URL(string: "http://\(ip)"), !urls.contains(fallback) {
+            urls.append(fallback)
+        }
+        return urls
+    }
+
+    private func openWeb(_ h: LanHost) {
+        let urls = webCandidates(ip: h.ip, ports: h.ports)
+        guard !urls.isEmpty else { return }
+        webTarget = DeviceWebTarget(host: h.ip, urls: urls)
     }
 
     private func prepare() {
