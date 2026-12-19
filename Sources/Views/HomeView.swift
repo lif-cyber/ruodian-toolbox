@@ -1,0 +1,217 @@
+import SwiftUI
+
+@main
+struct RuoDianToolboxApp: App {
+    var body: some Scene {
+        WindowGroup {
+            RootTabView()
+        }
+    }
+}
+
+struct RootTabView: View {
+    var body: some View {
+        TabView {
+            HomeView()
+                .tabItem { Label("工具箱", systemImage: "square.grid.2x2.fill") }
+            ReferenceHomeView()
+                .tabItem { Label("速查", systemImage: "book.fill") }
+            AboutView()
+                .tabItem { Label("关于", systemImage: "info.circle.fill") }
+        }
+        .tint(AppTheme.accent)
+    }
+}
+
+enum ToolRoute: Hashable {
+    case myIP, portCheck, lanScan, dns, httpCheck, availability, rdap
+    case subnet, vlsm, rangeCIDR, ipConvert, mac, storage, poe, codec, wifiQR
+}
+
+struct ToolItem: Identifiable {
+    let id = UUID()
+    let route: ToolRoute
+    let title: String
+    let subtitle: String
+    let icon: String
+    let color: Color
+    let keywords: String
+}
+
+struct ToolGroup: Identifiable {
+    let id = UUID()
+    let title: String
+    let items: [ToolItem]
+}
+
+enum ToolCatalog {
+    static let groups: [ToolGroup] = [
+        ToolGroup(title: "网络诊断", items: [
+            ToolItem(route: .myIP, title: "我的 IP", subtitle: "公网 IP、归属地、运营商", icon: "location.circle.fill", color: AppTheme.accent, keywords: "ip 查询 归属地 运营商 本机"),
+            ToolItem(route: .portCheck, title: "端口检测", subtitle: "测摄像头/NVR/服务器端口通不通", icon: "lock.open.fill", color: AppTheme.teal, keywords: "端口 tcp 554 8000 37777 通不通"),
+            ToolItem(route: .lanScan, title: "局域网扫描", subtitle: "找网内在线设备与开放端口", icon: "magnifyingglass.circle.fill", color: AppTheme.orange, keywords: "局域网 扫描 在线设备 摄像机 摄像头"),
+            ToolItem(route: .dns, title: "DNS 查询", subtitle: "多公共 DNS 对比解析记录", icon: "globe", color: AppTheme.purple, keywords: "dns a aaaa mx txt cname 解析 传播"),
+            ToolItem(route: .httpCheck, title: "HTTP 检测", subtitle: "状态码、耗时、响应头", icon: "arrow.left.arrow.right.circle.fill", color: AppTheme.accent, keywords: "http 网页 状态码 响应头 证书"),
+            ToolItem(route: .availability, title: "网站可用性", subtitle: "常用网站一键连通性测试", icon: "checkmark.circle.fill", color: AppTheme.teal, keywords: "可用性 连通 测试 网站"),
+            ToolItem(route: .rdap, title: "Whois 查询", subtitle: "域名 / IP 注册信息（RDAP）", icon: "doc.text.fill", color: AppTheme.purple, keywords: "whois rdap 域名 注册")
+        ]),
+        ToolGroup(title: "计算工具", items: [
+            ToolItem(route: .subnet, title: "子网计算器", subtitle: "IPv4 / IPv6 网段、掩码、主机数", icon: "number.circle.fill", color: AppTheme.accent, keywords: "子网 掩码 cidr ipv4 ipv6 计算"),
+            ToolItem(route: .vlsm, title: "VLSM 划分", subtitle: "按主机数自动切分子网", icon: "square.split.2x2.fill", color: AppTheme.teal, keywords: "vlsm 子网划分 网段 规划"),
+            ToolItem(route: .rangeCIDR, title: "IP 范围 ↔ CIDR", subtitle: "范围转 CIDR、CIDR 合并", icon: "arrow.left.arrow.right", color: AppTheme.orange, keywords: "cidr 范围 合并 聚合 汇总"),
+            ToolItem(route: .ipConvert, title: "IP 转换", subtitle: "点分十进制 ↔ 整数 / 十六进制", icon: "arrow.triangle.2.circlepath", color: AppTheme.purple, keywords: "ip 转换 整数 十六进制 二进制 ipv6"),
+            ToolItem(route: .mac, title: "MAC 查询", subtitle: "厂商识别、格式转换、EUI-64", icon: "dot.radiowaves.left.and.right", color: AppTheme.accent, keywords: "mac oui 厂商 地址 转换"),
+            ToolItem(route: .storage, title: "监控存储计算", subtitle: "按码率/路数/天数算硬盘容量", icon: "externaldrive.fill", color: AppTheme.orange, keywords: "监控 存储 硬盘 容量 码率 录像 计算"),
+            ToolItem(route: .poe, title: "PoE 功率计算", subtitle: "摄像头+AP 功耗与交换机预算", icon: "bolt.fill", color: AppTheme.teal, keywords: "poe 功率 交换机 功耗 计算")
+        ]),
+        ToolGroup(title: "现场助手", items: [
+            ToolItem(route: .wifiQR, title: "WiFi 二维码", subtitle: "生成扫码连 Wi-Fi 的二维码", icon: "qrcode", color: AppTheme.accent, keywords: "wifi 二维码 qr ssid 密码"),
+            ToolItem(route: .codec, title: "编码转换", subtitle: "Base64 / URL / HEX / 时间戳 / JWT", icon: "curlybraces", color: AppTheme.purple, keywords: "base64 url hex 编码 解码 时间戳 json jwt")
+        ])
+    ]
+}
+
+struct HomeView: View {
+    @State private var query: String = ""
+
+    private var filteredGroups: [ToolGroup] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return ToolCatalog.groups }
+        return ToolCatalog.groups.compactMap { g in
+            let items = g.items.filter { $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q) || $0.keywords.lowercased().contains(q) }
+            return items.isEmpty ? nil : ToolGroup(title: g.title, items: items)
+        }
+    }
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    headerCard
+
+                    ForEach(filteredGroups) { group in
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionTitle(text: group.title)
+                            LazyVGrid(columns: columns, spacing: 12) {
+                                ForEach(group.items) { item in
+                                    NavigationLink(value: item.route) {
+                                        ToolCard(item: item)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    Text("全部计算在本机完成；网络探测只发起主动连接，不会修改任何设备设置。")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 4)
+                        .padding(.bottom, 20)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+            .background(AppTheme.pageBG)
+            .navigationTitle("弱电工具箱")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索工具（如 子网、端口、存储）")
+            .navigationDestination(for: ToolRoute.self) { route in
+                destination(for: route)
+            }
+        }
+    }
+
+    private var headerCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 44, height: 44)
+                    Image(systemName: "wifi")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("弱电工具箱")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("监控 · WiFi · 网络的随身百宝箱")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                Spacer()
+            }
+            if let wifi = NetInfo.wifiLocal() {
+                Text("当前 \(wifi.friendlyName)：\(wifi.ip)\(wifi.prefix.map { "/\($0)" } ?? "")")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(colors: [Color(red: 0.05, green: 0.25, blue: 0.55), AppTheme.accent],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+    }
+
+    @ViewBuilder
+    private func destination(for route: ToolRoute) -> some View {
+        switch route {
+        case .myIP: MyIPView()
+        case .portCheck: PortCheckView()
+        case .lanScan: LanScanView()
+        case .dns: DNSView()
+        case .httpCheck: HTTPCheckView()
+        case .availability: AvailabilityView()
+        case .rdap: RDAPView()
+        case .subnet: SubnetCalcView()
+        case .vlsm: VLSMView()
+        case .rangeCIDR: RangeCIDRView()
+        case .ipConvert: IPConvertView()
+        case .mac: MacView()
+        case .storage: StorageCalcView()
+        case .poe: PoEView()
+        case .codec: CodecView()
+        case .wifiQR: WifiQRView()
+        }
+    }
+}
+
+struct ToolCard: View {
+    let item: ToolItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(item.color.opacity(0.16))
+                    .frame(width: 38, height: 38)
+                Image(systemName: item.icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(item.color)
+            }
+            Text(item.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text(item.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
+        .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}

@@ -1,0 +1,359 @@
+import SwiftUI
+import UIKit
+
+// MARK: - WiFi 二维码
+
+struct WifiQRView: View {
+    private static let securityOptions = ["WPA", "WEP", "nopass"]
+
+    @State private var ssid = ""
+    @State private var password = ""
+    @State private var security = "WPA"
+    @State private var hidden = false
+    @State private var qrImage: UIImage? = nil
+    @State private var savedAlert = false
+    @State private var errorText: String? = nil
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    InputField(title: "Wi-Fi 名称（SSID）", placeholder: "例如 MyWiFi", text: $ssid, mono: false)
+                    if security != "nopass" {
+                        InputField(title: "Wi-Fi 密码", placeholder: "留空表示无密码", text: $password, mono: false)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("加密方式").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        Picker("加密方式", selection: $security) {
+                            Text("WPA/WPA2/WPA3").tag("WPA")
+                            Text("WEP").tag("WEP")
+                            Text("无密码").tag("nopass")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    Toggle("隐藏网络", isOn: $hidden)
+                        .font(.subheadline)
+                    ActionButton(title: "生成二维码", icon: "qrcode", disabled: ssid.trimmingCharacters(in: .whitespaces).isEmpty) {
+                        generate()
+                    }
+                    if let e = errorText { ErrorNote(text: e) }
+                }
+                .card()
+
+                if let img = qrImage {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("让客户或访客用相机 / 微信扫一扫即可连接")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Image(uiImage: img)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 260)
+                            .padding(14)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(maxWidth: .infinity)
+                        if security == "WPA" {
+                            Text("密码会以明文包含在二维码里，请只给信任的人扫码。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 10) {
+                            Button {
+                                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                                savedAlert = true
+                            } label: {
+                                Label("保存到相册", systemImage: "square.and.arrow.down")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            ShareLink(item: Image(uiImage: img), preview: SharePreview("WiFi 二维码", image: Image(uiImage: img))) {
+                                Label("分享", systemImage: "square.and.arrow.up")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                        }
+                    }
+                    .card()
+                }
+            }
+            .padding(16)
+        }
+        .background(AppTheme.pageBG)
+        .navigationTitle("WiFi 二维码")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("已保存到相册", isPresented: $savedAlert) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请到相册查看刚保存的二维码图片。")
+        }
+    }
+
+    private func generate() {
+        errorText = nil
+        let name = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { errorText = "请填写 Wi-Fi 名称"; return }
+        let payload = QRCode.wifiPayload(ssid: name, password: password, security: security, hidden: hidden)
+        if let img = QRCode.makeImage(from: payload) {
+            qrImage = img
+        } else {
+            errorText = "二维码生成失败，请重试"
+        }
+    }
+}
+
+// MARK: - 编码转换
+
+struct CodecView: View {
+    enum CodecMode: String, CaseIterable, Identifiable {
+        case b64enc = "Base64 编码"
+        case b64dec = "Base64 解码"
+        case urlEnc = "URL 编码"
+        case urlDec = "URL 解码"
+        case hexEnc = "文本 → HEX"
+        case hexDec = "HEX → 文本"
+        case ts = "时间戳 → 日期"
+        case json = "JSON 格式化"
+        case jwt = "JWT 解析"
+        var id: String { rawValue }
+    }
+
+    @State private var mode: CodecMode = .b64enc
+    @State private var input = ""
+    @State private var output = ""
+    @State private var errorText: String? = nil
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("功能", selection: $mode) {
+                        ForEach(CodecMode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    Text("输入内容").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                    TextEditor(text: $input)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(height: 130)
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+
+                    ActionButton(title: "转换", icon: "arrow.right") { run() }
+                    if let e = errorText { ErrorNote(text: e) }
+                }
+                .card()
+
+                if !output.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("结果").font(.headline)
+                            Spacer()
+                            CopyButton(value: output)
+                        }
+                        Text(output)
+                            .font(.system(.subheadline, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .card()
+                }
+            }
+            .padding(16)
+        }
+        .background(AppTheme.pageBG)
+        .navigationTitle("编码转换")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func run() {
+        errorText = nil
+        output = ""
+        let raw = input
+        switch mode {
+        case .b64enc:
+            output = Data(raw.utf8).base64EncodedString()
+        case .b64dec:
+            let cleaned = raw.components(separatedBy: .whitespacesAndNewlines).joined()
+                .replacingOccurrences(of: "-", with: "+")
+                .replacingOccurrences(of: "_", with: "/")
+            var padded = cleaned
+            while padded.count % 4 != 0 { padded += "=" }
+            if let data = Data(base64Encoded: padded), let text = String(data: data, encoding: .utf8) {
+                output = text
+            } else {
+                errorText = "无法按 Base64 解码（或结果不是 UTF-8 文本）"
+            }
+        case .urlEnc:
+            let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+            output = raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        case .urlDec:
+            if let s = raw.removingPercentEncoding { output = s } else { errorText = "URL 解码失败" }
+        case .hexEnc:
+            output = Data(raw.utf8).map { String(format: "%02X", $0) }.joined(separator: " ")
+        case .hexDec:
+            let hex = raw.uppercased().filter { $0.isHexDigit }
+            if hex.count % 2 != 0 {
+                errorText = "HEX 字符个数必须是偶数"
+            } else {
+                var bytes: [UInt8] = []
+                var idx = hex.startIndex
+                while idx < hex.endIndex {
+                    let next = hex.index(idx, offsetBy: 2)
+                    if let b = UInt8(hex[idx..<next], radix: 16) { bytes.append(b) }
+                    idx = next
+                }
+                if let s = String(data: Data(bytes), encoding: .utf8) {
+                    output = s
+                } else {
+                    errorText = "解码结果不是 UTF-8 文本"
+                }
+            }
+        case .ts:
+            if let v = Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                let seconds: TimeInterval = v > 1_000_000_000_000 ? v / 1000.0 : v
+                let date = Date(timeIntervalSince1970: seconds)
+                let f = DateFormatter()
+                f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                f.locale = Locale(identifier: "zh_CN")
+                f.timeZone = TimeZone.current
+                let local = f.string(from: date)
+                f.timeZone = TimeZone(identifier: "UTC")
+                let utc = f.string(from: date)
+                output = "本地：\(local)\nUTC：\(utc)"
+            } else {
+                errorText = "请输入纯数字时间戳（10 位秒或 13 位毫秒）"
+            }
+        case .json:
+            guard let data = raw.data(using: .utf8) else { errorText = "输入编码错误"; return }
+            do {
+                let obj = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+                let pretty = try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes])
+                output = String(data: pretty, encoding: .utf8) ?? ""
+            } catch {
+                errorText = "JSON 格式不正确：\(error.localizedDescription)"
+            }
+        case .jwt:
+            parseJWT(raw)
+        }
+    }
+
+    private func parseJWT(_ raw: String) {
+        let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: ".")
+        guard parts.count >= 2 else {
+            errorText = "JWT 格式不对：应为 header.payload.signature 三段"
+            return
+        }
+        let header = decodeJWTPart(parts[0])
+        let payload = decodeJWTPart(parts[1])
+        guard header != nil || payload != nil else {
+            errorText = "JWT 内容无法解码"
+            return
+        }
+        var out = ""
+        if let h = header { out += "Header:\n\(h)\n\n" }
+        if let p = payload {
+            out += "Payload:\n\(p)"
+            if let obj = try? JSONSerialization.jsonObject(with: paddedBase64Data(parts[1])) as? [String: Any] {
+                if let exp = obj["exp"] as? Double {
+                    let f = DateFormatter()
+                    f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                    let date = Date(timeIntervalSince1970: exp)
+                    let expired = date < Date()
+                    out += "\n\nexp 过期时间：\(f.string(from: date))（\(expired ? "已过期" : "未过期")）"
+                }
+            }
+        }
+        output = out
+    }
+
+    private func paddedBase64Data(_ s: String) -> Data {
+        var t = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while t.count % 4 != 0 { t += "=" }
+        return Data(base64Encoded: t) ?? Data()
+    }
+
+    private func decodeJWTPart(_ part: String) -> String? {
+        let data = paddedBase64Data(part)
+        guard !data.isEmpty else { return nil }
+        if let obj = try? JSONSerialization.jsonObject(with: data),
+           let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+           let s = String(data: pretty, encoding: .utf8) {
+            return s
+        }
+        return String(data: data, encoding: .utf8)
+    }
+}
+
+// MARK: - 关于
+
+struct AboutView: View {
+    private var version: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "\(v) (\(b))"
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("弱电工具箱").font(.title2.weight(.bold))
+                        Text("监控 · WiFi · 网络的随身百宝箱")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text("版本 \(version)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("已内置功能") {
+                    featureRow("子网计算器 / VLSM 划分 / IP 范围↔CIDR")
+                    featureRow("IP 转换 / MAC 厂商查询（离线 4 万条 OUI）")
+                    featureRow("端口检测 / 局域网扫描")
+                    featureRow("DNS 多服务器查询 / HTTP 检测 / 网站可用性 / Whois")
+                    featureRow("我的 IP 与归属地查询")
+                    featureRow("监控存储容量计算 / PoE 功率计算")
+                    featureRow("WiFi 二维码 / Base64·URL·HEX·时间戳·JSON·JWT")
+                    featureRow("端口、私有地址、掩码、WiFi 信道、DHCP 速查")
+                }
+
+                Section("数据与权限说明") {
+                    Text("• 子网、VLSM、码率换算等计算全部在本机完成，不联网也能用。")
+                    Text("• 局域网扫描需要授予“本地网络”权限；iOS 不允许读取其他设备的 MAC 地址，因此扫描只显示 IP 和开放端口。")
+                    Text("• 公网 IP、归属地、DNS、Whois 等功能需要联网，并使用公共接口（ipify、ipwho.is、RDAP、Cloudflare / 阿里 / DNSPod / Google DNS）。")
+                    Text("• 所有探测只发起主动连接，不会修改任何设备配置。请仅用于你自己拥有或已获授权的网络与设备。")
+                }
+                .font(.footnote)
+
+                Section("安装说明") {
+                    Text("本包为未签名 IPA，请使用 SideStore / AltStore / Sideloadly 自签安装；免费开发者账号签名有效期 7 天，SideStore 可自动续签。")
+                        .font(.footnote)
+                }
+
+                Section("数据来源") {
+                    Text("OUI 厂商库：Wireshark manuf / IEEE OUI 注册表")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("关于")
+        }
+    }
+
+    @ViewBuilder
+    private func featureRow(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(AppTheme.accent).font(.footnote)
+            Text(text).font(.footnote)
+        }
+    }
+}

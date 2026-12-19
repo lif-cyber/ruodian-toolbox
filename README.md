@@ -1,0 +1,30 @@
+# 弱电工具箱（RuoDianToolbox）iOS
+
+给监控、WiFi 和网络现场工作准备的一站式小工具，SwiftUI 原生，iOS 16+，iPhone 竖屏。
+
+## 功能
+
+- **网络诊断**：我的 IP / 归属地、端口检测、局域网扫描、DNS 多服务器查询、HTTP 检测、网站可用性、Whois(RDAP)
+- **计算工具**：子网计算器（IPv4/IPv6）、VLSM 划分、IP 范围↔CIDR、IP 转换、MAC 厂商查询（离线 4 万条 OUI）、监控存储容量计算、PoE 功率计算
+- **现场助手**：WiFi 二维码、编码转换（Base64 / URL / HEX / 时间戳 / JSON / JWT）
+- **速查**：常用端口、WiFi 信道、子网掩码表、私有地址段、DHCP 选项
+
+## 出 IPA
+
+没有 Mac：推到 GitHub，Actions 里手动跑 `build-ipa`（或 push 到 main 自动跑），产物在 artifacts 里下载。
+
+macOS 本地：
+
+```bash
+brew install xcodegen
+xcodegen generate
+# 或执行 build.sh
+```
+
+产物为**未签名 IPA**，用 SideStore / AltStore / Sideloadly 自签安装。
+
+## 说明
+
+- 所有计算类工具离线可用；探测类功能需联网或本地网络权限。
+- iOS 无法读取其他设备 MAC 地址，局域网扫描只显示 IP 与开放端口。
+- OUI 数据来自 Wireshark manuf / IEEE OUI 注册表。

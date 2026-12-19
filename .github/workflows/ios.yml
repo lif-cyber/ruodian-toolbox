@@ -1,0 +1,121 @@
+name: build-ipa
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      SCHEME: RuoDianToolbox
+      BUNDLE_ID: com.lifcyber.ruodiantoolbox
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick Xcode 26
+        run: |
+          ls /Applications | grep Xcode
+          for v in Xcode_26.6.app Xcode_26.5.app Xcode_26.4.app Xcode_26.3.app Xcode_26.2.app Xcode_26.1.app Xcode_26.0.app; do
+            if [ -d "/Applications/$v" ]; then sudo xcode-select -s "/Applications/$v"; break; fi
+          done
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build for simulator
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild build \
+            -project RuoDianToolbox.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build/sim.log
+
+      # 模拟器截图只用于检查 UI，失败不影响出包
+      - name: Boot simulator and capture screenshot
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          UDID="$(xcrun simctl list devices available \
+            | grep -E '^\s+iPhone' \
+            | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' \
+            | tail -1)"
+          if [ -z "$UDID" ]; then echo "no simulator"; exit 0; fi
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b || true
+          APP="build/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app"
+          test -d "$APP"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" || true
+          sleep 8
+          mkdir -p build/screenshots
+          xcrun simctl io "$UDID" screenshot build/screenshots/01-home.png
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          ls -l build/screenshots
+
+      - name: Archive (unsigned)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          xcodebuild archive \
+            -project RuoDianToolbox.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/RuoDianToolbox.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build/archive.log
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: build/*.log
+          if-no-files-found: ignore
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          VER=$(grep -m1 'MARKETING_VERSION' project.yml | cut -d'"' -f2)
+          echo "VER=$VER" >> $GITHUB_ENV
+          APP_PATH="build/RuoDianToolbox.xcarchive/Products/Applications/$SCHEME.app"
+          test -d "$APP_PATH"
+          rm -rf out
+          mkdir -p out/Payload
+          cp -R "$APP_PATH" out/Payload/
+          cd out
+          zip -qry "RuoDianToolbox-${VER}-unsigned.ipa" Payload
+          ls -lh "RuoDianToolbox-${VER}-unsigned.ipa"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: RuoDianToolbox-${{ env.VER }}-unsigned
+          path: out/RuoDianToolbox-${{ env.VER }}-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: ignore
