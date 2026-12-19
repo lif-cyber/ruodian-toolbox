@@ -175,7 +175,7 @@ struct PortCheckView: View {
     @State private var totalCount = 0
     @State private var errorText: String? = nil
 
-    private let chipColumns = [GridItem(.adaptive(minimum: 62), spacing: 8)]
+    private let chipColumns = [GridItem(.adaptive(minimum: 76), spacing: 8)]
 
     var body: some View {
         ScrollView {

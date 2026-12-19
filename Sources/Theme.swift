@@ -136,6 +136,8 @@ struct InputField: View {
                 .foregroundStyle(.secondary)
             TextField(placeholder, text: $text)
                 .font(mono ? .system(.body, design: .monospaced) : .body)
+                .lineLimit(1)
+                .minimumScaleFactor(0.68)
                 .keyboardType(keyboard)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
@@ -156,6 +158,8 @@ struct Chip: View {
         Button(action: action) {
             Text(text)
                 .font(.subheadline.weight(selected ? .semibold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .foregroundStyle(selected ? Color.white : Color.primary)
