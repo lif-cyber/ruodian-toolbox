@@ -179,8 +179,16 @@ enum IPMath {
     /// 合并/去重 CIDR 列表（传入的必须已经带上正确网络地址）
     static func summarizeCIDRs(_ input: [(ip: UInt32, prefix: Int)]) -> [(ip: UInt32, prefix: Int)] {
         guard !input.isEmpty else { return [] }
-        let sorted = input.map { (ip: $0.ip & mask(prefix: $0.prefix), prefix: $0.prefix) }
-            .sorted { a, b in a.ip == b.ip ? a.prefix < b.prefix : a.ip < b.ip }
+        var sorted: [(ip: UInt32, prefix: Int)] = []
+        sorted.reserveCapacity(input.count)
+        for item in input {
+            let net = item.ip & mask(prefix: item.prefix)
+            sorted.append((ip: net, prefix: item.prefix))
+        }
+        sorted.sort { (a, b) -> Bool in
+            if a.ip == b.ip { return a.prefix < b.prefix }
+            return a.ip < b.ip
+        }
         var stack: [(ip: UInt32, prefix: Int)] = []
         for var cur in sorted {
             var covered = false

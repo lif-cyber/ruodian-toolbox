@@ -286,7 +286,7 @@ struct RangeCIDRView: View {
             guard let c = IPMath.parseCIDR(line) else {
                 errorText = "无法识别这一行：\(line)"; return
             }
-            items.append(c)
+            items.append((ip: c.net, prefix: c.prefix))
         }
         guard !items.isEmpty else { errorText = "至少输入一个 CIDR"; return }
         let merged = IPMath.summarizeCIDRs(items)
