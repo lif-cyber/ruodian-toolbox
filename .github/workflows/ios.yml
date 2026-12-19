@@ -33,6 +33,14 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Probe self-test (ICMP / UDP on loopback)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/IPMath.swift Sources/Core/HostProbe.swift tools/probe_test/main.swift -o build/probetest
+          ./build/probetest | tee build/probetest.log
+
       - name: Build for simulator
         run: |
           set -euo pipefail

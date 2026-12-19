@@ -316,17 +316,31 @@ struct LanHost: Identifiable {
     let ip: String
     let raw: UInt32
     let ports: [UInt16]
+    let ping: Bool
+    let udp: Bool
+    let isSelf: Bool
+
+    var methodText: String {
+        var parts: [String] = []
+        if isSelf { parts.append("本机") }
+        if ping { parts.append("Ping") }
+        if udp { parts.append("UDP") }
+        if !ports.isEmpty { parts.append("端口") }
+        return parts.joined(separator: " · ")
+    }
 
     var hint: String {
-        for p in ports {
-            switch p {
-            case 37777: return "疑似大华设备"
-            case 8000: return "疑似海康/其他设备"
-            case 554: return "疑似摄像头/RTSP 设备"
-            case 34567: return "疑似 DVR/NVR"
-            default: continue
-            }
-        }
+        if isSelf { return "本机（这台 iPhone）" }
+        if ports.contains(37777) { return "疑似大华设备" }
+        if ports.contains(34567) { return "疑似 DVR/NVR" }
+        if ports.contains(8000) { return "疑似海康等设备" }
+        if ports.contains(554) || ports.contains(8554) { return "疑似摄像头/RTSP" }
+        if ports.contains(9100) { return "疑似打印机" }
+        if ports.contains(62078) { return "疑似 iPhone/iPad" }
+        if ports.contains(445) || ports.contains(139) { return "电脑 / NAS（SMB）" }
+        if ports.contains(3389) { return "Windows 电脑" }
+        if ports.contains(22) { return "SSH 设备" }
+        if ports.contains(53) { return "路由器 / DNS" }
         if ports.contains(80) || ports.contains(443) || ports.contains(8080) { return "Web 管理设备" }
         return "在线主机"
     }
@@ -335,14 +349,15 @@ struct LanHost: Identifiable {
 struct LanScanView: View {
     @State private var startIP = ""
     @State private var endIP = ""
-    @State private var portsText = "80,443,554,8000,37777"
+    @State private var portsText = "80,443,554,8000,8080,37777,34567"
     @State private var scanning = false
-    @State private var scanned = 0
-    @State private var total = 0
+    @State private var progress: Double = 0
+    @State private var statusText = ""
     @State private var hosts: [LanHost] = []
     @State private var errorText: String? = nil
     @State private var localDesc: String = ""
     @State private var didPrepare = false
+    @State private var selfIP: UInt32? = nil
 
     var body: some View {
         ScrollView {
@@ -354,7 +369,7 @@ struct LanScanView: View {
                         InputField(title: "起始 IP", placeholder: "192.168.1.1", text: $startIP, keyboard: .numbersAndPunctuation)
                         InputField(title: "结束 IP", placeholder: "192.168.1.254", text: $endIP, keyboard: .numbersAndPunctuation)
                     }
-                    InputField(title: "探测端口（逗号分隔）", placeholder: "80,443,554,8000,37777", text: $portsText, keyboard: .numbersAndPunctuation)
+                    InputField(title: "探测端口（逗号分隔，可留空）", placeholder: "80,443,554,8000,8080,37777,34567", text: $portsText, keyboard: .numbersAndPunctuation)
                     if !localDesc.isEmpty {
                         Text(localDesc).font(.caption).foregroundStyle(.secondary)
                     }
@@ -362,11 +377,13 @@ struct LanScanView: View {
                         Task { await runScan() }
                     }
                     if scanning {
-                        ProgressView(value: Double(scanned), total: Double(max(1, total)))
-                        Text("已扫描 \(scanned) / \(total) 台主机").font(.caption).foregroundStyle(.secondary)
+                        ProgressView(value: min(max(progress, 0), 1))
+                        Text(statusText).font(.caption).foregroundStyle(.secondary)
                     }
                     if let e = errorText { ErrorNote(text: e) }
-                    Text("提示：首次使用会弹出“本地网络”权限，请点允许。iOS 无法读取其他设备的 MAC 地址，只能发现 IP 和开放端口。建议扫描范围不超过 254 台。")
+                    Text("分三步：① Ping 探测在线主机 ② 对不回 Ping 的主机做 UDP 探测 ③ 探测填写的 TCP 端口；结果合并去重，手机、电脑、打印机等没开这些端口的设备也会列出。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("提示：首次使用会弹出“本地网络”权限，请点允许。iOS 无法读取其他设备的 MAC 地址；如果设备开了防火墙、AP 隔离或完全不响应探测，仍可能发现不了。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .card()
@@ -376,23 +393,32 @@ struct LanScanView: View {
                     VStack(spacing: 0) {
                         ForEach(hosts) { h in
                             VStack(alignment: .leading, spacing: 5) {
-                                HStack {
+                                HStack(spacing: 8) {
                                     Text(h.ip).font(.system(.body, design: .monospaced).weight(.semibold))
                                     Spacer()
-                                    Text(h.hint).font(.caption).foregroundStyle(.secondary)
+                                    Text(h.hint).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
-                                Text("开放端口：\(h.ports.map { String($0) }.joined(separator: ", "))")
-                                    .font(.system(.footnote, design: .monospaced))
-                                    .foregroundStyle(.green)
-                                    .textSelection(.enabled)
+                                Text("发现方式：\(h.methodText)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                if !h.ports.isEmpty {
+                                    Text("开放端口：\(h.ports.map { String($0) }.joined(separator: ", "))")
+                                        .font(.system(.footnote, design: .monospaced))
+                                        .foregroundStyle(.green)
+                                        .textSelection(.enabled)
+                                } else {
+                                    Text("所选端口均未开放")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             .padding(.vertical, 9)
                             if h.id != hosts.last?.id { Divider() }
                         }
                     }
                     .card()
-                } else if !scanning && scanned > 0 && errorText == nil {
-                    ErrorNote(text: "扫描完成，没有发现开放所选端口的主机。可以检查 IP 范围、端口，或确认手机和它们在同一局域网。")
+                } else if !scanning && progress >= 1 && errorText == nil {
+                    ErrorNote(text: "扫描完成，没有发现任何在线主机。请确认手机和它们在同一局域网、已允许“本地网络”权限，并检查起止 IP 是否正确。")
                 }
             }
             .padding(16)
@@ -412,11 +438,26 @@ struct LanScanView: View {
             localDesc = "未读取到本机 Wi-Fi 地址，已填默认范围 192.168.1.1 ~ 192.168.1.254。"
             return
         }
-        let base = ipVal & 0xFFFFFF00
-        startIP = IPMath.ipString(base + 1)
-        endIP = IPMath.ipString(base + 254)
-        let pfx = wifi.prefix.map { "/\($0)" } ?? ""
-        localDesc = "本机 \(wifi.friendlyName)：\(wifi.ip)\(pfx)，已按所在 /24 网段填好扫描范围。"
+        selfIP = ipVal
+        let rawPrefix = wifi.prefix ?? 24
+        let prefix = max(rawPrefix, 22) // 大网段只扫手机所在的 /22，最多 1022 台
+        let net = ipVal & IPMath.mask(prefix: prefix)
+        if let r = IPMath.usableRange(network: net, prefix: prefix) {
+            startIP = IPMath.ipString(r.0)
+            endIP = IPMath.ipString(r.1)
+        } else {
+            startIP = IPMath.ipString(net + 1)
+            endIP = IPMath.ipString(net + 254)
+        }
+        var totalHosts = 0
+        if let s = IPMath.parseIPv4(startIP), let e = IPMath.parseIPv4(endIP), e >= s {
+            totalHosts = Int(e - s) + 1
+        }
+        if rawPrefix < 22 {
+            localDesc = "本机 Wi-Fi：\(wifi.ip)/\(rawPrefix) 是大网段，默认只扫描手机所在的 /22 网段（\(startIP) ~ \(endIP)，\(totalHosts) 台），可手动改小范围。"
+        } else {
+            localDesc = "本机 Wi-Fi：\(wifi.ip)/\(rawPrefix)，已按本机网段填好扫描范围（\(startIP) ~ \(endIP)，共 \(totalHosts) 台）。"
+        }
     }
 
     private func parsedPorts() -> [UInt16] {
@@ -428,49 +469,82 @@ struct LanScanView: View {
         return out
     }
 
+    private func rebuildHosts(ping: Set<UInt32>, udp: Set<UInt32>, open: [UInt32: Set<UInt16>]) {
+        var all = Set<UInt32>()
+        all.formUnion(ping)
+        all.formUnion(udp)
+        all.formUnion(open.keys)
+        let me = selfIP
+        hosts = all.sorted().map { v in
+            LanHost(ip: IPMath.ipString(v), raw: v, ports: open[v, default: []].sorted(), ping: ping.contains(v), udp: udp.contains(v), isSelf: v == me)
+        }
+    }
+
     @MainActor
     private func runScan() async {
         errorText = nil
         hosts = []
-        scanned = 0
-        total = 0
-        let ports = parsedPorts()
-        guard !ports.isEmpty else { errorText = "请填写要探测的端口"; return }
+        progress = 0
+        statusText = ""
         guard let a = IPMath.parseIPv4(startIP), let b = IPMath.parseIPv4(endIP), a <= b else {
             errorText = "起始/结束 IP 格式不正确，或起始 IP 大于结束 IP"; return
         }
         let count = Int(b - a) + 1
         guard count <= 1024 else { errorText = "范围太大（\(count) 台），请缩小到 1024 台以内"; return }
+        let ports = parsedPorts()
+        let range: [UInt32] = (0..<count).map { a + UInt32($0) }
         scanning = true
-        total = count
-        var openMap: [UInt32: Set<UInt16>] = [:]
-        var idx: UInt32 = 0
-        let groupSize: UInt32 = 16
-        while idx < UInt32(count) {
-            let upper = min(idx + groupSize, UInt32(count))
-            var groupIPs: [UInt32] = []
-            var g = idx
-            while g < upper { groupIPs.append(a + g); g += 1 }
-            let batch = groupIPs
-            let portList = ports
-            await withTaskGroup(of: TCPProbeResult.self) { group in
-                for ipVal in batch {
-                    let ipStr = IPMath.ipString(ipVal)
-                    for p in portList {
-                        group.addTask { await NetTool.probeTCP(host: ipStr, port: p, timeout: 0.7) }
-                    }
-                }
-                for await r in group {
-                    if r.open, let v = IPMath.parseIPv4(r.host) {
-                        openMap[v, default: []].insert(r.port)
-                    }
-                }
-            }
-            idx = upper
-            scanned = Int(idx)
-            hosts = openMap.keys.sorted().map { LanHost(ip: IPMath.ipString($0), raw: $0, ports: openMap[$0, default: []].sorted()) }
+
+        // 第 1 步：ICMP Ping
+        statusText = "第 1/3 步：Ping 探测在线主机…"
+        let pingSet = await Task.detached(priority: .userInitiated) {
+            HostProbe.icmpSweep(range, timeout: 1.3)
+        }.value
+        progress = 0.1
+
+        // 第 2 步：UDP 端口不可达探测（找出禁 Ping 的主机）
+        let rest = range.filter { !pingSet.contains($0) }
+        statusText = "第 2/3 步：UDP 探测（针对不回 Ping 的 \(rest.count) 台）…"
+        var udpSet = Set<UInt32>()
+        if !rest.isEmpty {
+            udpSet = await Task.detached(priority: .userInitiated) {
+                HostProbe.udpSweep(rest, timeout: 1.0)
+            }.value
         }
-        hosts.sort { $0.raw < $1.raw }
+        progress = 0.2
+
+        // 第 3 步：TCP 端口探测
+        var openMap: [UInt32: Set<UInt16>] = [:]
+        if !ports.isEmpty {
+            let groupSize = 24
+            var idx = 0
+            while idx < count {
+                let upper = min(idx + groupSize, count)
+                let batch = Array(range[idx..<upper])
+                let portList = ports
+                let portNames = ports.map { String($0) }.joined(separator: ",")
+                statusText = "第 3/3 步：探测端口 \(portNames)（\(idx + 1)-\(upper) / \(count)）…"
+                await withTaskGroup(of: TCPProbeResult.self) { group in
+                    for ipVal in batch {
+                        let ipStr = IPMath.ipString(ipVal)
+                        for p in portList {
+                            group.addTask { await NetTool.probeTCP(host: ipStr, port: p, timeout: 0.75) }
+                        }
+                    }
+                    for await r in group {
+                        if r.open, let v = IPMath.parseIPv4(r.host) {
+                            openMap[v, default: []].insert(r.port)
+                        }
+                    }
+                }
+                idx = upper
+                progress = 0.2 + 0.8 * Double(idx) / Double(count)
+                rebuildHosts(ping: pingSet, udp: udpSet, open: openMap)
+            }
+        }
+        rebuildHosts(ping: pingSet, udp: udpSet, open: openMap)
+        progress = 1
+        statusText = "扫描完成"
         scanning = false
     }
 }
