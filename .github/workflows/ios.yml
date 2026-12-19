@@ -68,9 +68,16 @@ jobs:
             else
               xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen "$screen" || true
             fi
-            sleep 3
+            sleep 6
             xcrun simctl io "$UDID" screenshot "build/screenshots/${screen}.png" || true
+            if xcrun simctl spawn "$UDID" launchctl list 2>/dev/null | grep -q "$BUNDLE_ID"; then
+              echo "ALIVE ${screen}" >> build/screenshots/_status.txt
+            else
+              echo "DEAD  ${screen}" >> build/screenshots/_status.txt
+            fi
           done
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'process == "RuoDianToolbox"' 2>/dev/null | grep -i -E "fatal|crash|exception|terminat|assert" | tail -80 > build/screenshots/_applog.txt || true
+          cat build/screenshots/_status.txt || true
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
           ls -l build/screenshots
 

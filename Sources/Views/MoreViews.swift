@@ -25,7 +25,7 @@ struct WifiQRView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("加密方式").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                         Picker("加密方式", selection: $security) {
-                            Text("WPA/WPA2/WPA3").tag("WPA")
+                            Text("WPA2/3").tag("WPA")
                             Text("WEP").tag("WEP")
                             Text("无密码").tag("nopass")
                         }

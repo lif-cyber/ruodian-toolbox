@@ -325,7 +325,7 @@ struct IPConvertView: View {
                             resultRow("十进制整数", "\(v)")
                             resultRow("十六进制", "0x" + String(format: "%08X", v))
                             resultRow("二进制", binaryString(v))
-                            resultRow("IPv4-mapped IPv6", "::ffff:" + IPMath.ipString(v))
+                            resultRow("映射到 IPv6", "::ffff:" + IPMath.ipString(v))
                             resultRow("IP 类别", IPMath.ipClass(v))
                             resultRow("地址类型", IPMath.ipScope(v))
                         }
