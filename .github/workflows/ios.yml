@@ -46,8 +46,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee build/sim.log
 
-      # 模拟器截图只用于检查 UI，失败不影响出包
-      - name: Boot simulator and capture screenshot
+      # 模拟器逐屏截图，用于检查 UI 和运行时崩溃；失败不影响出包
+      - name: Boot simulator and capture screenshots
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -61,10 +61,16 @@ jobs:
           APP="build/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app"
           test -d "$APP"
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl launch "$UDID" "$BUNDLE_ID" || true
-          sleep 8
           mkdir -p build/screenshots
-          xcrun simctl io "$UDID" screenshot build/screenshots/01-home.png
+          for screen in home myip portcheck lanscan dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
+            if [ "$screen" = "home" ]; then
+              xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" || true
+            else
+              xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen "$screen" || true
+            fi
+            sleep 3
+            xcrun simctl io "$UDID" screenshot "build/screenshots/${screen}.png" || true
+          done
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
           ls -l build/screenshots
 

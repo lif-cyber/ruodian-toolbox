@@ -2,8 +2,81 @@ import SwiftUI
 
 @main
 struct RuoDianToolboxApp: App {
+    /// 仅用于自动化截图：启动参数 -screen <key> 时直达对应页面，正常启动不受影响
+    private let debugScreen: String? = {
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-screen"), i + 1 < args.count {
+            return args[i + 1]
+        }
+        return nil
+    }()
+
     var body: some Scene {
         WindowGroup {
+            if let key = debugScreen {
+                DebugLaunchView(key: key)
+            } else {
+                RootTabView()
+            }
+        }
+    }
+}
+
+struct DebugLaunchView: View {
+    let key: String
+
+    @ViewBuilder
+    var body: some View {
+        switch key {
+        case "home":
+            RootTabView()
+        case "refhome":
+            ReferenceHomeView()
+        case "about":
+            AboutView()
+        case "myip":
+            NavigationStack { MyIPView() }
+        case "portcheck":
+            NavigationStack { PortCheckView() }
+        case "lanscan":
+            NavigationStack { LanScanView() }
+        case "dns":
+            NavigationStack { DNSView() }
+        case "httpcheck":
+            NavigationStack { HTTPCheckView() }
+        case "availability":
+            NavigationStack { AvailabilityView() }
+        case "rdap":
+            NavigationStack { RDAPView() }
+        case "subnet":
+            NavigationStack { SubnetCalcView() }
+        case "vlsm":
+            NavigationStack { VLSMView() }
+        case "rangecidr":
+            NavigationStack { RangeCIDRView() }
+        case "ipconvert":
+            NavigationStack { IPConvertView() }
+        case "mac":
+            NavigationStack { MacView() }
+        case "storage":
+            NavigationStack { StorageCalcView() }
+        case "poe":
+            NavigationStack { PoEView() }
+        case "codec":
+            NavigationStack { CodecView() }
+        case "wifiqr":
+            NavigationStack { WifiQRView() }
+        case "ref-ports":
+            NavigationStack { PortsRefView() }
+        case "ref-wifi":
+            NavigationStack { WifiChannelRefView() }
+        case "ref-mask":
+            NavigationStack { MaskRefView() }
+        case "ref-ipranges":
+            NavigationStack { IPRangesRefView() }
+        case "ref-dhcp":
+            NavigationStack { DHCPOptionsView() }
+        default:
             RootTabView()
         }
     }
