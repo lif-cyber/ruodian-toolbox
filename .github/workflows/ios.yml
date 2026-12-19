@@ -34,7 +34,6 @@ jobs:
         run: xcodegen generate
 
       - name: Probe self-test (ICMP / UDP on loopback)
-        continue-on-error: true
         run: |
           set -euo pipefail
           mkdir -p build

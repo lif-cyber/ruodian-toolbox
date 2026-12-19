@@ -16,13 +16,9 @@ let loop = IPMath.parseIPv4("127.0.0.1")!
 let udp = HostProbe.udpSweep([loop], timeout: 1.0)
 allOK = check("UDP closed-port probe detects 127.0.0.1", udp.contains(loop)) && allOK
 
-#if canImport(Darwin)
-// 3. ICMP Ping：macOS 上 127.0.0.1 必须回 Echo Reply
+// 3. ICMP Ping：本机回环必须回 Echo Reply（macOS 返回带 IP 头，Linux 不带，代码已兼容）
 let ping = HostProbe.icmpSweep([loop], timeout: 1.2)
 allOK = check("ICMP ping detects 127.0.0.1", ping.contains(loop)) && allOK
-#else
-print("SKIP ICMP loopback check on non-Darwin (Linux ping socket layout differs)")
-#endif
 
 // 4. 不可达的保留地址（TEST-NET-1）不应被误报为在线，且超时应生效
 let dead = IPMath.parseIPv4("192.0.2.123")!

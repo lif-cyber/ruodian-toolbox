@@ -121,10 +121,17 @@ enum HostProbe {
                 }
             }
             if n > 0 {
-                if n >= 8 + magic.count + 2 && buf[0] == 0 && buf[1] == 0 {
-                    let rseq = (UInt16(buf[6]) << 8) | UInt16(buf[7])
+                // Linux 的 DGRAM ICMP 套接字 recvfrom 直接返回 ICMP 头；
+                // macOS / iOS 会在前面带一个 IPv4 头（首字节高 4 位为 4），需要跳过。
+                var off = 0
+                if n >= 28 && (buf[0] >> 4) == 4 {
+                    off = Int(buf[0] & 0x0F) * 4
+                }
+                let icmpLen = n - off
+                if icmpLen >= 8 + magic.count + 2 && buf[off] == 0 && buf[off + 1] == 0 {
+                    let rseq = (UInt16(buf[off + 6]) << 8) | UInt16(buf[off + 7])
                     var payloadOK = true
-                    for i in 0..<magic.count where buf[8 + i] != magic[i] {
+                    for i in 0..<magic.count where buf[off + 8 + i] != magic[i] {
                         payloadOK = false
                         break
                     }
