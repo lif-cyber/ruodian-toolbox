@@ -42,10 +42,15 @@ struct ScanHistoryView: View {
                     emptyView
                 } else {
                     List {
-                        ForEach(records) { rec in
+                        ForEach(Array(records.enumerated()), id: \.element.id) { item in
+                            let idx = item.offset
+                            let rec = item.element
+                            let prev = idx + 1 < records.count ? records[idx + 1] : nil
                             NavigationLink {
                                 ScanRecordDetailView(
                                     record: rec,
+                                    previousRecord: prev,
+                                    otherRecords: records.filter { $0.id != rec.id },
                                     onRescan: onRescan == nil ? nil : {
                                         onRescan?(rec)
                                         dismiss()
@@ -146,10 +151,13 @@ struct ScanHistoryView: View {
 
 struct ScanRecordDetailView: View {
     let record: ScanRecord
+    var previousRecord: ScanRecord? = nil
+    var otherRecords: [ScanRecord] = []
     var onRescan: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
 
     @State private var webRequest: DeviceWebRequest? = nil
+    @State private var compareWith: ScanRecord? = nil
 
     var body: some View {
         ScrollView {
@@ -167,6 +175,18 @@ struct ScanRecordDetailView: View {
                     }
                 }
                 .card()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("导出 / 分享")
+                        .font(.subheadline.weight(.semibold))
+                    ScanExportButtons(record: record)
+                    Text("导出为纯文本：包含扫描时间、范围、探测端口、每台设备的 IP、设备类型、发现方式和开放端口，可发给同事或存档。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .card()
+
+                compareCard
 
                 if record.hosts.isEmpty {
                     ErrorNote(text: "这次扫描没有发现在线主机。")
@@ -212,5 +232,76 @@ struct ScanRecordDetailView: View {
         .sheet(item: $webRequest) { req in
             DeviceWebView(host: req.ip, ports: req.ports)
         }
+        .sheet(item: $compareWith) { target in
+            NavigationStack {
+                ScanCompareView(current: record, previous: target, showClose: true)
+            }
+        }
+    }
+
+    private var compareCard: some View {
+        let others = otherRecords.filter { $0.id != previousRecord?.id }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("与其他记录对比")
+                .font(.subheadline.weight(.semibold))
+            if let prev = previousRecord {
+                NavigationLink {
+                    ScanCompareView(current: record, previous: prev)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.left.arrow.right.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(AppTheme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("与上一次扫描对比")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Text("\(ScanDateFormat.text(prev.date)) · \(prev.hosts.count) 台设备")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text("没有更早的扫描记录可供对比；再完成一次扫描后，这里会出现「与上一次扫描对比」，能看到新增 / 下线设备和端口变化。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !others.isEmpty {
+                Divider()
+                Menu {
+                    ForEach(others) { r in
+                        Button {
+                            compareWith = r
+                        } label: {
+                            Text("\(ScanDateFormat.text(r.date)) · \(r.hosts.count) 台设备")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "list.bullet.rectangle")
+                            .foregroundStyle(AppTheme.accent)
+                        Text("选择其他记录对比（\(others.count) 条）")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+            }
+            Text("对比会列出：新增设备、下线设备、两次都在线但开放端口发生变化的设备。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .card()
     }
 }

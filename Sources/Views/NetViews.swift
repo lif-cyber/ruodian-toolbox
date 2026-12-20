@@ -380,6 +380,12 @@ struct LanHostRowContent: View {
     }
 }
 
+private struct LanPortPreset: Identifiable {
+    let name: String
+    let ports: String
+    var id: String { name }
+}
+
 struct LanScanView: View {
     @State private var startIP = ""
     @State private var endIP = ""
@@ -394,7 +400,17 @@ struct LanScanView: View {
     @State private var selfIP: UInt32? = nil
     @State private var webRequest: DeviceWebRequest? = nil
     @State private var showHistory = false
+    @State private var lastRecord: ScanRecord? = nil
     @StateObject private var scanStore = ScanStore.shared
+
+    /// 常用扫描方案（一键填入探测端口）
+    private let portPresets: [LanPortPreset] = [
+        LanPortPreset(name: "默认（摄像头+常用）", ports: "80,443,554,8000,8080,37777,34567"),
+        LanPortPreset(name: "海康/大华摄像头", ports: "80,443,554,8000,37777,34567"),
+        LanPortPreset(name: "路由/AP/通用", ports: "80,443,22,23,445,3389,8080"),
+        LanPortPreset(name: "常用 Web 端口", ports: "80,443,8000,8008,8080,8081,8443,8899"),
+        LanPortPreset(name: "仅 Ping（不测端口）", ports: "")
+    ]
 
     var body: some View {
         ScrollView {
@@ -407,6 +423,19 @@ struct LanScanView: View {
                         InputField(title: "结束 IP", placeholder: "192.168.1.254", text: $endIP, keyboard: .numbersAndPunctuation)
                     }
                     InputField(title: "探测端口（逗号分隔，可留空）", placeholder: "80,443,554,8000,8080,37777,34567", text: $portsText, keyboard: .numbersAndPunctuation)
+                    Text("扫描方案（点一下自动填好端口，也可以手动改）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(portPresets) { p in
+                                Chip(text: p.name, selected: normalizedPorts(portsText) == normalizedPorts(p.ports)) {
+                                    portsText = p.ports
+                                }
+                            }
+                        }
+                        .padding(.vertical, 1)
+                    }
                     if !localDesc.isEmpty {
                         Text(localDesc).font(.caption).foregroundStyle(.secondary)
                     }
@@ -422,7 +451,7 @@ struct LanScanView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Text("提示：首次使用会弹出“本地网络”权限，请点允许。iOS 无法读取其他设备的 MAC 地址；如果设备开了防火墙、AP 隔离或完全不响应探测，仍可能发现不了。")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text("扫描完成后，点任意一台主机即可在应用内打开它的管理网页：会自动尝试常见网页端口和登录路径（如海康的 /doc/page/login.asp），打不开时会给出中文原因；每次扫描结果会自动存入右上角「记录」。")
+                    Text("扫描完成后，点任意一台主机即可在应用内打开它的管理网页：会自动尝试常见网页端口和登录路径（如海康的 /doc/page/login.asp），打不开时会给出中文原因；每次扫描结果会自动存入右上角「记录」，可在记录里对比两次扫描的新增/下线设备和端口变化，也可以导出分享结果。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .card()
@@ -448,7 +477,15 @@ struct LanScanView: View {
                         }
                     }
                     .card()
-                } else if !scanning && progress >= 1 && errorText == nil {
+                }
+
+                if let rec = lastRecord, !scanning, !hosts.isEmpty {
+                    SectionTitle(text: "导出 / 分享本次结果")
+                    ScanExportButtons(record: rec)
+                        .card()
+                }
+
+                if hosts.isEmpty && !scanning && progress >= 1 && errorText == nil {
                     ErrorNote(text: "扫描完成，没有发现任何在线主机。请确认手机和它们在同一局域网、已允许“本地网络”权限，并检查起止 IP 是否正确。")
                 }
             }
@@ -518,6 +555,15 @@ struct LanScanView: View {
         }
     }
 
+    private func normalizedPorts(_ text: String) -> String {
+        var out: [UInt16] = []
+        let parts = text.components(separatedBy: CharacterSet(charactersIn: ",，;；、 \n\t"))
+        for s in parts {
+            if let n = UInt16(s), n > 0, !out.contains(n) { out.append(n) }
+        }
+        return out.map { String($0) }.joined(separator: ",")
+    }
+
     private func parsedPorts() -> [UInt16] {
         var out: [UInt16] = []
         let parts = portsText.components(separatedBy: CharacterSet(charactersIn: ",，;；、 \n\t"))
@@ -542,6 +588,7 @@ struct LanScanView: View {
     private func runScan() async {
         errorText = nil
         hosts = []
+        lastRecord = nil
         progress = 0
         statusText = ""
         guard let a = IPMath.parseIPv4(startIP), let b = IPMath.parseIPv4(endIP), a <= b else {
@@ -603,7 +650,7 @@ struct LanScanView: View {
         rebuildHosts(ping: pingSet, udp: udpSet, open: openMap)
         progress = 1
         statusText = "扫描完成"
-        scanStore.add(
+        lastRecord = scanStore.add(
             startIP: startIP,
             endIP: endIP,
             portsText: portsText,
