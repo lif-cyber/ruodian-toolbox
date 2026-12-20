@@ -14,7 +14,19 @@ struct CameraDiscoveryView: View {
     @State private var errorText: String? = nil
     @State private var elapsed = ""
     @State private var webRequest: DeviceWebRequest? = nil
-    @State private var rtspPrefill: RtspPrefill? = nil
+    @State private var cameraSheet: CameraSheet? = nil
+
+    private enum CameraSheet: Identifiable {
+        case rtsp(RtspPrefill)
+        case live(RtspPrefill)
+
+        var id: String {
+            switch self {
+            case .rtsp(let p): return "rtsp-\(p.id.uuidString)"
+            case .live(let p): return "live-\(p.id.uuidString)"
+            }
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -37,14 +49,27 @@ struct CameraDiscoveryView: View {
         .sheet(item: $webRequest) { req in
             DeviceWebView(host: req.ip, ports: req.ports)
         }
-        .sheet(item: $rtspPrefill) { p in
-            NavigationStack {
-                RtspTesterView(prefill: p)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭") { rtspPrefill = nil }
+        .sheet(item: $cameraSheet) { item in
+            switch item {
+            case .rtsp(let p):
+                NavigationStack {
+                    RtspTesterView(prefill: p)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { cameraSheet = nil }
+                            }
                         }
-                    }
+                }
+            case .live(let p):
+                NavigationStack {
+                    RtspPlayerView(initialURL: "rtsp://\(p.ip):\(p.port)\(p.path)", username: "admin",
+                                   prefillName: p.templateName, autoStart: true)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { cameraSheet = nil }
+                            }
+                        }
+                }
             }
         }
     }
@@ -167,26 +192,38 @@ struct CameraDiscoveryView: View {
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: 10) {
+            VStack(spacing: 8) {
                 Button {
-                    openWeb(d)
+                    openLive(d)
                 } label: {
-                    Label("打开网页", systemImage: "safari.fill")
-                        .font(.footnote.weight(.medium))
+                    Label("看实时画面", systemImage: "play.circle.fill")
+                        .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
 
-                Button {
-                    openRTSP(d)
-                } label: {
-                    Label("测试 RTSP", systemImage: "play.rectangle.fill")
-                        .font(.footnote.weight(.medium))
-                        .frame(maxWidth: .infinity)
+                HStack(spacing: 10) {
+                    Button {
+                        openWeb(d)
+                    } label: {
+                        Label("打开网页", systemImage: "safari.fill")
+                            .font(.footnote.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        openRTSP(d)
+                    } label: {
+                        Label("测试 RTSP", systemImage: "play.rectangle.fill")
+                            .font(.footnote.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
         .padding(.vertical, 10)
@@ -230,6 +267,9 @@ struct CameraDiscoveryView: View {
     private var tipsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("识别到设备后能做什么").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            Text("• 点「看实时画面」：按品牌自动套用海康 / 大华 RTSP 地址，输入账号密码后直接在 App 内解码显示摄像头画面（不依赖网页插件，支持 H.264 / H.265）。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text("• 点设备或「打开网页」：直接用它报出来的 HTTP 端口打开管理页（不用再猜端口）；打不开时应用会自动尝试常见登录路径并给出中文诊断。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -257,12 +297,22 @@ struct CameraDiscoveryView: View {
 
     private func openRTSP(_ d: CameraDevice) {
         let path = RtspTemplates.path(for: d.vendor, source: d.source)
-        rtspPrefill = RtspPrefill(
+        cameraSheet = .rtsp(RtspPrefill(
             ip: d.ip,
             port: d.rtspPort ?? 554,
             templateName: RtspTemplates.name(for: d.vendor, source: d.source),
             path: path
-        )
+        ))
+    }
+
+    private func openLive(_ d: CameraDevice) {
+        let path = RtspTemplates.path(for: d.vendor, source: d.source)
+        cameraSheet = .live(RtspPrefill(
+            ip: d.ip,
+            port: d.rtspPort ?? 554,
+            templateName: RtspTemplates.name(for: d.vendor, source: d.source),
+            path: path
+        ))
     }
 
     private func prepare() {

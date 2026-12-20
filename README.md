@@ -5,7 +5,7 @@
 ## 功能
 
 - **网络诊断**：我的 IP / 归属地、端口检测、局域网扫描（ICMP Ping + UDP 端口不可达 + TCP 端口三合一发现，手机/电脑/打印机等都会列出；内置常用扫描方案端口预设）、扫描记录（自动保存最近 20 次，可重扫、可删除/清空；两次记录对比新增/下线/端口变化；结果导出/分享纯文本）、设备管理页自动探测（点设备后在应用内打开：自动尝试常见 Web 端口与登录路径，支持自签 HTTPS 和 HTTP 账号密码弹窗登录，遇到“页面未找到”错误页会给出中文诊断）、DNS 多服务器查询、HTTP 检测、网站可用性、Whois(RDAP)
-- **监控专项**：摄像头专属识别（ONVIF WS-Discovery / 海康 SADP / 大华 DHDiscover，组播+广播+逐台单播兜底，同一设备合并显示型号、品牌、MAC、HTTP 端口、私有端口、固件；可直接用识别出的端口打开管理网页，或一键跳转 RTSP 测试）、RTSP 取流测试（OPTIONS + DESCRIBE 握手，Basic / Digest 认证，纯 Swift MD5，解析 SDP 显示视频/音频编码、时钟、轨道；内置海康 / 大华地址模板）
+- **监控专项**：摄像头专属识别（ONVIF WS-Discovery / 海康 SADP / 大华 DHDiscover，组播+广播+逐台单播兜底，同一设备合并显示型号、品牌、MAC、HTTP 端口、私有端口、固件；可直接用识别出的端口打开管理网页，或一键跳转 RTSP 测试 / 实时画面）、RTSP 取流测试（OPTIONS + DESCRIBE 握手，Basic / Digest 认证，纯 Swift MD5，解析 SDP 显示视频/音频编码、时钟、轨道；内置海康 / 大华地址模板）、RTSP 实时画面（直连摄像头 RTSP over TCP 拉流，纯 Swift 解 RTP / H.264 / H.265，VideoToolbox 硬件解码 + AVSampleBufferDisplayLayer 显示；海康/大华主码流、子码流模板一键切换；不依赖网页插件、不录音不录像）
 - **计算工具**：子网计算器（IPv4/IPv6）、VLSM 划分、IP 范围↔CIDR、IP 转换、MAC 厂商查询（离线 4 万条 OUI）、监控存储容量计算、PoE 功率计算
 - **现场助手**：WiFi 二维码、编码转换（Base64 / URL / HEX / 时间戳 / JSON / JWT）
 - **速查**：常用端口、WiFi 信道、子网掩码表、私有地址段、DHCP 选项
@@ -31,6 +31,7 @@ xcodegen generate
 - 局域网扫描原理：① 对网段发 ICMP Echo；② 对没回 Ping 的地址发 UDP 包并等待 ICMP 端口不可达；③ 对填写的端口做 TCP 连接探测；三种结果合并去重。扫描结果自动保存到本机（最近 20 条）。
 - 打开设备管理页原理：先用短超时 HTTP 请求探测常见网页端口（80/443/8080/8443/8001/8081/81/88/8899/8000）与常见登录路径（如海康 `/doc/page/login.asp`、`/index.html` 等），识别嵌入式 goAhead 错误页（Access Error: Site or Page Not Found / Cannot open URL）；找到可用页面优先打开，找不到则显示中文原因。
 - 摄像头识别原理：向 239.255.255.250:3702（ONVIF）、239.255.255.250:37020（海康 SADP）、37810（大华 DHDiscover）发组播/广播探测，同时对扫描范围内每个 IP 做单播兜底；iOS 对组播/广播有限制（无 multicast entitlement 时可能发不出去），所以单播兜底很重要，只响应组播的设备可能识别不到。
-- RTSP 测试原理：用 POSIX TCP 直连摄像头 RTSP 端口，发 OPTIONS 探测认证方式，再发 DESCRIBE 取 SDP；支持 Basic 与 Digest（MD5 / MD5-sess / qop=auth）；只握手不拉流，不显示视频画面。
-- 自测：`tools/probe_test`（ICMP/UDP）、`tools/webprobe_test`（网页诊断分类）、`tools/scan_test`（ONVIF/SADP/大华解析、合并、MD5/Digest、SDP、对比、导出），均在 GitHub Actions 构建前强制运行。
+- RTSP 测试原理：用 POSIX TCP 直连摄像头 RTSP 端口，发 OPTIONS 探测认证方式，再发 DESCRIBE 取 SDP；支持 Basic 与 Digest（MD5 / MD5-sess / qop=auth）；只握手不拉流。
+- RTSP 实时画面原理：DESCRIBE → SETUP（`RTP/AVP/TCP;unicast;interleaved=0-1`，TCP 交织，不支持 UDP-only 设备）→ PLAY，解析 SDP sprop 参数集与流内 SPS/PPS/VPS，按 RFC 6184 / RFC 7798 解 H.264 / H.265（单 NAL / STAP-A / AP / FU-A / FU），每 20 秒 OPTIONS 保活；VideoToolbox 建格式描述并硬解，AVSampleBufferDisplayLayer 显示。只显示视频（不播放音频），只支持 H.264 / H.265，不支持加密码流；iPhone 浏览器看不了摄像头网页后台画面是因为厂商网页插件（ActiveX/OCX）或 MSE/私有协议不被 Safari/WKWebView 支持，所以改用通用 RTSP 直连取流。
+- 自测：`tools/probe_test`（ICMP/UDP）、`tools/webprobe_test`（网页诊断分类）、`tools/scan_test`（ONVIF/SADP/大华解析、合并、MD5/Digest、SDP、对比、导出）、`tools/rtsp_media_test`（SDP 明细 / RTP / H.264 / H.265 解包 / 认证状态 / SETUP URL 候选）、`tools/rtsp_live_test` + `tools/rtsp_mock/mock_rtsp_server.py`（模拟摄像头 + 真实 H.264 fixture，验证 Digest/Basic/无认证/错密码/保活/RTCP 跳过），均在 GitHub Actions 构建前强制运行；另有模拟器内 RTSP 实时画面播放冒烟测试（`-screen rtsplive`，连本地 mock 摄像头截图）。
 - OUI 数据来自 Wireshark manuf / IEEE OUI 注册表。

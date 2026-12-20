@@ -54,6 +54,32 @@ jobs:
           swiftc -O Sources/Core/IPMath.swift Sources/Core/ScanModels.swift Sources/Core/ScanDiff.swift Sources/Core/CameraDiscovery.swift Sources/Core/RtspClient.swift tools/scan_test/main.swift -o build/scantest
           ./build/scantest | tee build/scantest.log
 
+      - name: RTSP media self-test (SDP / RTP / H264 / H265 / auth)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspMedia.swift Sources/Core/RtspLiveStream.swift tools/rtsp_media_test/main.swift -o build/rtspmediatest
+          ./build/rtspmediatest | tee build/rtspmediatest.log
+
+      - name: RTSP live mock-camera end-to-end test (Digest / Basic / none / wrong password)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspMedia.swift Sources/Core/RtspLiveStream.swift tools/rtsp_live_test/main.swift -o build/rtsp_livetest
+          python3 tools/rtsp_mock/mock_rtsp_server.py --port 18554 --auth digest --user admin --password admin123 > build/mock_digest.log 2>&1 &
+          M1=$!
+          python3 tools/rtsp_mock/mock_rtsp_server.py --port 18555 --auth none > build/mock_none.log 2>&1 &
+          M2=$!
+          python3 tools/rtsp_mock/mock_rtsp_server.py --port 18556 --auth basic --user cam --password 12345 > build/mock_basic.log 2>&1 &
+          M3=$!
+          trap "kill $M1 $M2 $M3 2>/dev/null || true" EXIT
+          sleep 1
+          RTSP_TEST_URL=rtsp://127.0.0.1:18554/live RTSP_TEST_USER=admin RTSP_TEST_PASS=admin123 RTSP_TEST_FRAMES=30 ./build/rtsp_livetest | tee build/rtsp_live_digest.log
+          RTSP_TEST_URL=rtsp://127.0.0.1:18554/live RTSP_TEST_USER=admin RTSP_TEST_PASS=wrong RTSP_TEST_MODE=wrongpass ./build/rtsp_livetest | tee build/rtsp_live_wrongpass.log
+          RTSP_TEST_URL=rtsp://127.0.0.1:18555/live RTSP_TEST_USER= RTSP_TEST_PASS= RTSP_TEST_FRAMES=14 ./build/rtsp_livetest | tee build/rtsp_live_none.log
+          RTSP_TEST_URL=rtsp://127.0.0.1:18556/live RTSP_TEST_USER=cam RTSP_TEST_PASS=12345 RTSP_TEST_FRAMES=14 ./build/rtsp_livetest | tee build/rtsp_live_basic.log
+          RTSP_TEST_URL=not-a-url RTSP_TEST_MODE=badurl ./build/rtsp_livetest | tee build/rtsp_live_badurl.log
+
       - name: Build for simulator
         run: |
           set -euo pipefail
@@ -157,4 +183,41 @@ jobs:
         with:
           name: screenshots
           path: build/screenshots
+          if-no-files-found: ignore
+
+      # 用本地模拟摄像头（真实 H.264 测试图 + Digest 认证）在模拟器里验证 RTSP 实时画面解码显示
+      - name: Simulator RTSP live playback smoke test (mock camera)
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          run_lim() { local secs="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$secs" "$@"; }
+          UDID="$(run_lim 30 bash -c 'xcrun simctl list devices available | grep -E "^\s+iPhone" | grep -oE "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}" | tail -1' || true)"
+          if [ -z "$UDID" ]; then echo "no simulator"; exit 0; fi
+          run_lim 45 xcrun simctl boot "$UDID" || true
+          run_lim 150 xcrun simctl bootstatus "$UDID" -b || true
+          APP="build/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app"
+          test -d "$APP"
+          run_lim 45 xcrun simctl install "$UDID" "$APP" || true
+          python3 tools/rtsp_mock/mock_rtsp_server.py --port 18557 --auth digest --user admin --password admin123 > build/mock_sim.log 2>&1 &
+          MPID=$!
+          trap "kill $MPID 2>/dev/null || true" EXIT
+          sleep 1
+          mkdir -p build/live
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen rtsplive -rtspurl "rtsp://127.0.0.1:18557/live" -rtspuser admin -rtsppass admin123 || true
+          for i in 1 2 3 4 5; do
+            sleep 3
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/live/rtsp-live-$i.png" >/dev/null 2>&1 || true
+            echo "LIVE SHOT $i bytes=$(stat -f%z "build/live/rtsp-live-$i.png" 2>/dev/null || echo 0)"
+          done
+          echo "--- mock camera log ---"
+          tail -30 build/mock_sim.log || true
+          ls -l build/live
+
+      - name: Upload live screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtsp-live-screenshot
+          path: build/live
           if-no-files-found: ignore

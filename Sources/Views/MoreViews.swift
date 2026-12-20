@@ -322,6 +322,7 @@ struct AboutView: View {
                     featureRow("端口检测 / 局域网扫描（Ping + UDP + 端口三合一，内置扫描方案端口预设）")
                     featureRow("摄像头专属识别：ONVIF / 海康 SADP / 大华 DHDiscover，显示型号、MAC、HTTP/私有端口，一键开网页或测 RTSP")
                     featureRow("RTSP 取流测试：OPTIONS + DESCRIBE 握手，Basic / Digest 认证，解析 SDP 编码（海康/大华地址模板）")
+                    featureRow("RTSP 实时画面：直连摄像头 TCP 取流 + VideoToolbox 硬件解码显示（H.264 / H.265，主/子码流模板一键切换，不依赖网页插件）")
                     featureRow("扫描记录自动保存（最近 20 次，可重扫、可点设备开网页）；两次记录对比新增/下线/端口变化；结果可导出分享")
                     featureRow("设备管理页自动探测（常见端口与登录路径、自签 HTTPS、账号密码登录框）")
                     featureRow("DNS 多服务器查询 / HTTP 检测 / 网站可用性 / Whois")
@@ -335,7 +336,7 @@ struct AboutView: View {
                     Text("• 子网、VLSM、码率换算等计算全部在本机完成，不联网也能用。")
                     Text("• 局域网扫描需要授予“本地网络”权限；扫描先用 Ping 和 UDP 发现主机，再探测填写的 TCP 端口。iOS 不允许读取其他设备的 MAC 地址，因此只显示 IP、发现方式和开放端口。扫描结果只保存在本机，可随时在「记录」里删除或清空。")
                     Text("• 打开设备管理页时，App 会自动尝试常见网页端口和登录路径；摄像头/录像机没有本地网页管理页时，会自动识别其错误页并给出中文说明。")
-                    Text("• 摄像头识别会向局域网发送 ONVIF / 海康 SADP / 大华探测包（组播 + 广播 + 逐台单播兜底）；iOS 可能限制组播/广播发送，部分只响应组播的设备可能识别不到。RTSP 测试只做 OPTIONS / DESCRIBE 握手并解析 SDP，不拉取视频画面。")
+                    Text("• 摄像头识别会向局域网发送 ONVIF / 海康 SADP / 大华探测包（组播 + 广播 + 逐台单播兜底）；iOS 可能限制组播/广播发送，部分只响应组播的设备可能识别不到。RTSP 测试只做 OPTIONS / DESCRIBE 握手并解析 SDP，不拉取视频画面；实时画面通过 RTSP over TCP 拉取摄像头视频流并在本机解码显示，不录音、不录像、不上传，仅用于实时预览。")
                     Text("• 公网 IP、归属地、DNS、Whois 等功能需要联网，并使用公共接口（ipify、ipwho.is、RDAP、Cloudflare / 阿里 / DNSPod / Google DNS）。")
                     Text("• 所有探测只发起主动连接，不会修改任何设备配置。请仅用于你自己拥有或已获授权的网络与设备。")
                 }

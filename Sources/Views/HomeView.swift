@@ -22,6 +22,14 @@ struct RuoDianToolboxApp: App {
     }
 }
 
+func debugLaunchArg(_ name: String) -> String? {
+    let args = ProcessInfo.processInfo.arguments
+    if let i = args.firstIndex(of: name), i + 1 < args.count {
+        return args[i + 1]
+    }
+    return nil
+}
+
 struct DebugLaunchView: View {
     let key: String
 
@@ -50,6 +58,15 @@ struct DebugLaunchView: View {
             NavigationStack { CameraDiscoveryView() }
         case "rtsptest":
             NavigationStack { RtspTesterView() }
+        case "rtsplive":
+            let url = debugLaunchArg("-rtspurl") ?? "rtsp://192.168.1.64:554/Streaming/Channels/101"
+            NavigationStack {
+                RtspPlayerView(initialURL: url,
+                               username: debugLaunchArg("-rtspuser") ?? (debugLaunchArg("-rtspurl") != nil ? "admin" : ""),
+                               password: debugLaunchArg("-rtsppass") ?? "",
+                               prefillName: debugLaunchArg("-rtspurl") != nil ? "模拟摄像头测试流" : nil,
+                               autoStart: debugLaunchArg("-rtspurl") != nil)
+            }
         case "dns":
             NavigationStack { DNSView() }
         case "httpcheck":
@@ -107,7 +124,7 @@ struct RootTabView: View {
 }
 
 enum ToolRoute: Hashable {
-    case myIP, portCheck, lanScan, cameraFind, rtspTest, dns, httpCheck, availability, rdap
+    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, dns, httpCheck, availability, rdap
     case subnet, vlsm, rangeCIDR, ipConvert, mac, storage, poe, codec, wifiQR
 }
 
@@ -135,6 +152,7 @@ enum ToolCatalog {
             ToolItem(route: .lanScan, title: "局域网扫描", subtitle: "找网内在线设备与开放端口", icon: "magnifyingglass.circle.fill", color: AppTheme.orange, keywords: "局域网 扫描 在线设备 摄像机 摄像头"),
             ToolItem(route: .cameraFind, title: "摄像头识别", subtitle: "ONVIF / 海康SADP / 大华 找摄像头", icon: "video.fill", color: AppTheme.red, keywords: "摄像头 摄像机 监控 onvif sadp 海康 大华 nvr 录像机 型号 mac 端口 识别"),
             ToolItem(route: .rtspTest, title: "RTSP 测试", subtitle: "测摄像头取流地址、账号与编码", icon: "play.rectangle.fill", color: AppTheme.purple, keywords: "rtsp 取流 测试 视频 海康 大华 编码 sdp h264 h265 地址"),
+            ToolItem(route: .rtspLive, title: "实时画面", subtitle: "直连摄像头 RTSP 看监控画面", icon: "play.tv.fill", color: AppTheme.red, keywords: "rtsp 实时 画面 预览 播放 看画面 摄像头 监控 直播 h264 h265 海康 大华"),
             ToolItem(route: .dns, title: "DNS 查询", subtitle: "多公共 DNS 对比解析记录", icon: "globe", color: AppTheme.purple, keywords: "dns a aaaa mx txt cname 解析 传播"),
             ToolItem(route: .httpCheck, title: "HTTP 检测", subtitle: "状态码、耗时、响应头", icon: "arrow.left.arrow.right.circle.fill", color: AppTheme.accent, keywords: "http 网页 状态码 响应头 证书"),
             ToolItem(route: .availability, title: "网站可用性", subtitle: "常用网站一键连通性测试", icon: "checkmark.circle.fill", color: AppTheme.teal, keywords: "可用性 连通 测试 网站"),
@@ -256,6 +274,7 @@ struct HomeView: View {
         case .lanScan: LanScanView()
         case .cameraFind: CameraDiscoveryView()
         case .rtspTest: RtspTesterView()
+        case .rtspLive: RtspPlayerView(initialURL: "rtsp://192.168.1.64:554/Streaming/Channels/101", username: "admin", autoStart: false)
         case .dns: DNSView()
         case .httpCheck: HTTPCheckView()
         case .availability: AvailabilityView()

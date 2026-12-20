@@ -206,8 +206,8 @@ enum RtspAuth {
     }
 
     /// 解析 WWW-Authenticate 头，生成下一次请求用的认证信息
-    static func make(from challengeHeader: String, username: String, password: String, method: String, uri: String, cnonce: String) -> RtspAuth? {
-        let trimmed = challengeHeader.trimmingCharacters(in: .whitespaces)
+    static func make(from challengeHeader: String, username: String, password: String, method: String, uri: String, cnonce: String, nc: String = "00000001") -> RtspAuth? {
+        let trimmed = challengeHeader.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
         if lower.hasPrefix("basic") {
             guard !username.isEmpty else { return nil }
@@ -215,7 +215,7 @@ enum RtspAuth {
         }
         if lower.hasPrefix("digest") {
             guard !username.isEmpty else { return nil }
-            return .digest(user: username, pass: password, challenge: trimmed, method: method, uri: uri, cnonce: cnonce, nc: "00000001")
+            return .digest(user: username, pass: password, challenge: trimmed, method: method, uri: uri, cnonce: cnonce, nc: nc)
         }
         return nil
     }
@@ -349,7 +349,7 @@ enum RtspClient {
         var lines: [String] = []
         lines.append("\(method) \(uri) RTSP/1.0")
         lines.append("CSeq: \(cseq)")
-        lines.append("User-Agent: RuoDianToolbox/1.3")
+        lines.append("User-Agent: RuoDianToolbox/1.4")
         if let a = accept { lines.append("Accept: \(a)") }
         if let h = authHeader { lines.append("Authorization: \(h)") }
         lines.append("\r\n")
@@ -437,9 +437,15 @@ enum RtspClient {
     }
 }
 
+enum RtspStreamEvent {
+    case response(RtspResponse)
+    case interleaved(channel: Int, data: Data)
+}
+
 final class RtspConnection {
     private var fd: Int32 = -1
     private var buffer = Data()
+    private var pendingEvents: [RtspStreamEvent] = []
     private let timeout: TimeInterval
 
     init(host: String, port: UInt16, timeout: TimeInterval) throws {
@@ -495,7 +501,12 @@ final class RtspConnection {
     }
 
     func close() {
-        if fd >= 0 { _ = _ = GlibcOrDarwinClose(fd); fd = -1 }
+        if fd >= 0 { _ = GlibcOrDarwinClose(fd); fd = -1 }
+    }
+
+    /// 直接发送原始请求（用于 PLAY 之后的保活 / TEARDOWN）
+    func sendRaw(_ data: Data) throws {
+        try writeAll(data)
     }
 
     private func writeAll(_ data: Data) throws {
@@ -524,22 +535,35 @@ final class RtspConnection {
         }
     }
 
-    /// 发送一条请求并读取对应的 RTSP 响应（跳过可能出现的 $ 交织帧）
+    /// 发送一条请求并读取对应的 RTSP 响应；期间收到的 $ 交织帧会暂存，供后续流式读取
     func request(_ request: Data) throws -> RtspResponse {
         try writeAll(request)
         let deadline = Date().addingTimeInterval(timeout)
         while true {
-            if let resp = try extractResponse() { return resp }
             let remain = deadline.timeIntervalSinceNow
             if remain <= 0 { throw RtspError.timeout }
+            guard let ev = try readEvent(timeout: remain) else { throw RtspError.timeout }
+            if case .response(let resp) = ev { return resp }
+            pendingEvents.append(ev)
+        }
+    }
+
+    /// 读取下一个事件：RTSP 响应或 $ 交织帧（RTP/RTCP）；超时返回 nil
+    func readEvent(timeout: TimeInterval) throws -> RtspStreamEvent? {
+        if !pendingEvents.isEmpty { return pendingEvents.removeFirst() }
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if let ev = try extractEvent() { return ev }
+            let remain = deadline.timeIntervalSinceNow
+            if remain <= 0 { return nil }
             var pfd = pollfd(fd: fd, events: Int16(truncatingIfNeeded: Int(POLLIN)), revents: 0)
-            let pr = poll(&pfd, 1, Int32(max(1, remain * 1000)))
-            if pr == 0 { throw RtspError.timeout }
+            let pr = poll(&pfd, 1, Int32(max(1, min(remain, 60) * 1000)))
+            if pr == 0 { return nil }
             if pr < 0 {
                 if errno == EINTR { continue }
                 throw RtspError.closed
             }
-            var chunk = [UInt8](repeating: 0, count: 4096)
+            var chunk = [UInt8](repeating: 0, count: 32768)
             let n = recv(fd, &chunk, chunk.count, 0)
             if n > 0 {
                 buffer.append(contentsOf: chunk[0..<n])
@@ -552,18 +576,18 @@ final class RtspConnection {
         }
     }
 
-    private func extractResponse() throws -> RtspResponse? {
-        while true {
-            if buffer.isEmpty { return nil }
-            // 跳过 RTSP 交织帧（$ + 1字节通道 + 2字节长度 + 负载）
-            if buffer.first == 0x24 {
-                guard buffer.count >= 4 else { return nil }
-                let len = (Int(buffer[buffer.startIndex + 2]) << 8) | Int(buffer[buffer.startIndex + 3])
-                if buffer.count < 4 + len { return nil }
-                buffer.removeFirst(4 + len)
-                continue
-            }
-            break
+    private func extractEvent() throws -> RtspStreamEvent? {
+        if buffer.isEmpty { return nil }
+        if buffer.first == 0x24 {
+            // RTSP 交织帧：$ + 1字节通道 + 2字节长度 + 负载
+            guard buffer.count >= 4 else { return nil }
+            let channel = Int(buffer[buffer.startIndex + 1])
+            let len = (Int(buffer[buffer.startIndex + 2]) << 8) | Int(buffer[buffer.startIndex + 3])
+            if buffer.count < 4 + len { return nil }
+            let start = buffer.startIndex + 4
+            let payload = buffer.subdata(in: start..<(start + len))
+            buffer.removeFirst(4 + len)
+            return .interleaved(channel: channel, data: payload)
         }
         guard let sep = RtspResponseParser.headerEnd(in: buffer) else { return nil }
         let head = String(data: buffer.subdata(in: buffer.startIndex..<sep.lowerBound), encoding: .utf8) ?? ""
@@ -583,7 +607,7 @@ final class RtspConnection {
         guard let resp = RtspResponseParser.parse(msgData) else {
             throw RtspError.badResponse(String(decoding: msgData.prefix(120), as: UTF8.self))
         }
-        return resp
+        return .response(resp)
     }
 }
 

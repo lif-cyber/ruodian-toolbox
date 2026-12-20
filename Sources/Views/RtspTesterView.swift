@@ -19,6 +19,7 @@ enum RtspTemplates {
 
     static let presets: [Preset] = [
         Preset(title: "海康 · 通道1主码流", path: "/Streaming/Channels/101"),
+        Preset(title: "海康 · 通道1子码流", path: "/Streaming/Channels/102"),
         Preset(title: "海康（旧固件）", path: "/h264/ch1/main/av_stream"),
         Preset(title: "大华 · 通道1主码流", path: "/cam/realmonitor?channel=1&subtype=0"),
         Preset(title: "大华 · 子码流", path: "/cam/realmonitor?channel=1&subtype=1")
@@ -50,6 +51,7 @@ struct RtspTesterView: View {
     @State private var errorText: String? = nil
     @State private var showPassword = false
     @State private var elapsed: String = ""
+    @State private var livePrefill: LivePlayerPrefill? = nil
     private let prefillName: String?
 
     init(prefill: RtspPrefill? = nil) {
@@ -75,6 +77,17 @@ struct RtspTesterView: View {
         .background(AppTheme.pageBG)
         .navigationTitle("RTSP 取流测试")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $livePrefill) { p in
+            NavigationStack {
+                RtspPlayerView(initialURL: p.url, username: p.username, password: p.password,
+                               prefillName: p.title, autoStart: true)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { livePrefill = nil }
+                        }
+                    }
+            }
+        }
     }
 
     private var inputCard: some View {
@@ -204,6 +217,17 @@ struct RtspTesterView: View {
                 }
             }
 
+            Button {
+                livePrefill = LivePlayerPrefill(url: r.url, username: username, password: password, title: "RTSP 测试结果")
+            } label: {
+                Label("看实时画面", systemImage: "play.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 2)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+
             DisclosureGroup("查看原始 SDP") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(r.sdp)
@@ -244,7 +268,7 @@ struct RtspTesterView: View {
     private var tipsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("说明").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            Text("RTSP 测试只做 OPTIONS + DESCRIBE 握手并解析 SDP（能拿到编码、时钟、轨道信息），不拉取视频画面——iOS 没有原生 RTSP 播放器。它的作用是验证「地址 + 端口 + 账号 + 编码」是否正确，验证后把 RTSP 地址填进 NVR 或播放器即可看画面。")
+            Text("RTSP 测试只做 OPTIONS + DESCRIBE 握手并解析 SDP（能拿到编码、时钟、轨道信息），不拉取视频画面。验证通过后点上面的「看实时画面」，App 会用同一套地址和账号在内部直接解码显示实时画面（支持 RTSP over TCP + H.264 / H.265）。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
