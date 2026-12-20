@@ -158,7 +158,7 @@ struct WebViewRepresentable: UIViewRepresentable {
                 }
                 let authBox = parent.authBox
                 let hostText = (space.port == 80 || space.port == 443) ? space.host : "\(space.host):\(space.port)"
-                let realm = space.realm
+                let realm = space.realm ?? ""
                 let failed = challenge.previousFailureCount > 0
                 DispatchQueue.main.async {
                     authBox.begin(host: hostText, realm: realm, previousFailure: failed) { [weak self] cred in
