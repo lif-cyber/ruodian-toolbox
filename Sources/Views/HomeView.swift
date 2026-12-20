@@ -40,6 +40,10 @@ struct DebugLaunchView: View {
             NavigationStack { PortCheckView() }
         case "lanscan":
             NavigationStack { LanScanView() }
+        case "scanhistory":
+            ScanHistoryView(demo: true)
+        case "scanrecord":
+            NavigationStack { ScanRecordDetailView(record: .demo) }
         case "dns":
             NavigationStack { DNSView() }
         case "httpcheck":

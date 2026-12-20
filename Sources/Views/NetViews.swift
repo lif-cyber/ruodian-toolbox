@@ -330,19 +330,53 @@ struct LanHost: Identifiable {
     }
 
     var hint: String {
-        if isSelf { return "本机（这台 iPhone）" }
-        if ports.contains(37777) { return "疑似大华设备" }
-        if ports.contains(34567) { return "疑似 DVR/NVR" }
-        if ports.contains(8000) { return "疑似海康等设备" }
-        if ports.contains(554) || ports.contains(8554) { return "疑似摄像头/RTSP" }
-        if ports.contains(9100) { return "疑似打印机" }
-        if ports.contains(62078) { return "疑似 iPhone/iPad" }
-        if ports.contains(445) || ports.contains(139) { return "电脑 / NAS（SMB）" }
-        if ports.contains(3389) { return "Windows 电脑" }
-        if ports.contains(22) { return "SSH 设备" }
-        if ports.contains(53) { return "路由器 / DNS" }
-        if ports.contains(80) || ports.contains(443) || ports.contains(8080) { return "Web 管理设备" }
-        return "在线主机"
+        LanHostClassifier.hint(ports: ports, isSelf: isSelf)
+    }
+}
+
+/// 扫描结果里的一行主机（扫描页和扫描记录详情共用）
+struct LanHostRowContent: View {
+    let ip: String
+    let ports: [UInt16]
+    let ping: Bool
+    let udp: Bool
+    let isSelf: Bool
+    let hint: String
+
+    private var methodText: String {
+        var parts: [String] = []
+        if isSelf { parts.append("本机") }
+        if ping { parts.append("Ping") }
+        if udp { parts.append("UDP") }
+        if !ports.isEmpty { parts.append("端口") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text(ip).font(.system(.body, design: .monospaced).weight(.semibold))
+                Spacer()
+                Text(hint).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            Text("发现方式：\(methodText)　·　点按打开管理网页")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            if !ports.isEmpty {
+                Text("开放端口：\(ports.map { String($0) }.joined(separator: ", "))")
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(.green)
+            } else {
+                Text("所选端口均未开放")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
     }
 }
 
@@ -358,7 +392,9 @@ struct LanScanView: View {
     @State private var localDesc: String = ""
     @State private var didPrepare = false
     @State private var selfIP: UInt32? = nil
-    @State private var webTarget: DeviceWebTarget? = nil
+    @State private var webRequest: DeviceWebRequest? = nil
+    @State private var showHistory = false
+    @StateObject private var scanStore = ScanStore.shared
 
     var body: some View {
         ScrollView {
@@ -386,7 +422,7 @@ struct LanScanView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Text("提示：首次使用会弹出“本地网络”权限，请点允许。iOS 无法读取其他设备的 MAC 地址；如果设备开了防火墙、AP 隔离或完全不响应探测，仍可能发现不了。")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text("扫描完成后，点任意一台主机即可在应用内打开它的管理网页（优先 80 端口，其次 443、8080 等，可在网页底部切换地址）。")
+                    Text("扫描完成后，点任意一台主机即可在应用内打开它的管理网页：会自动尝试常见网页端口和登录路径（如海康的 /doc/page/login.asp），打不开时会给出中文原因；每次扫描结果会自动存入右上角「记录」。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .card()
@@ -398,30 +434,14 @@ struct LanScanView: View {
                             Button {
                                 openWeb(h)
                             } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack(spacing: 8) {
-                                        Text(h.ip).font(.system(.body, design: .monospaced).weight(.semibold))
-                                        Spacer()
-                                        Text(h.hint).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    Text("发现方式：\(h.methodText)　·　点按打开管理网页")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                    if !h.ports.isEmpty {
-                                        Text("开放端口：\(h.ports.map { String($0) }.joined(separator: ", "))")
-                                            .font(.system(.footnote, design: .monospaced))
-                                            .foregroundStyle(.green)
-                                    } else {
-                                        Text("所选端口均未开放")
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(.vertical, 9)
-                                .contentShape(Rectangle())
+                                LanHostRowContent(
+                                    ip: h.ip,
+                                    ports: h.ports,
+                                    ping: h.ping,
+                                    udp: h.udp,
+                                    isSelf: h.isSelf,
+                                    hint: h.hint
+                                )
                             }
                             .buttonStyle(.plain)
                             if h.id != hosts.last?.id { Divider() }
@@ -437,30 +457,34 @@ struct LanScanView: View {
         .background(AppTheme.pageBG)
         .navigationTitle("局域网扫描")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    showHistory = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock.arrow.circlepath")
+                        Text("记录")
+                    }
+                }
+            }
+        }
         .onAppear { prepare() }
-        .sheet(item: $webTarget) { t in
-            DeviceWebView(target: t)
+        .sheet(item: $webRequest) { req in
+            DeviceWebView(host: req.ip, ports: req.ports)
         }
-    }
-
-    /// 按 Web 服务可能性从高到低生成候选地址
-    private func webCandidates(ip: String, ports: [UInt16]) -> [URL] {
-        let ordered: [(UInt16, String)] = [(80, "http"), (443, "https"), (8080, "http"), (8443, "https"), (8001, "http"), (8081, "http"), (81, "http"), (88, "http"), (8899, "http"), (8000, "http")]
-        var urls: [URL] = []
-        for (port, scheme) in ordered where ports.contains(port) {
-            let s = (port == 80 || port == 443) ? "\(scheme)://\(ip)" : "\(scheme)://\(ip):\(port)"
-            if let u = URL(string: s), !urls.contains(u) { urls.append(u) }
+        .sheet(isPresented: $showHistory) {
+            ScanHistoryView(onRescan: { rec in
+                startIP = rec.startIP
+                endIP = rec.endIP
+                portsText = rec.portsText
+                Task { await runScan() }
+            }, showClose: true)
         }
-        if let fallback = URL(string: "http://\(ip)"), !urls.contains(fallback) {
-            urls.append(fallback)
-        }
-        return urls
     }
 
     private func openWeb(_ h: LanHost) {
-        let urls = webCandidates(ip: h.ip, ports: h.ports)
-        guard !urls.isEmpty else { return }
-        webTarget = DeviceWebTarget(host: h.ip, urls: urls)
+        webRequest = DeviceWebRequest(ip: h.ip, ports: h.ports)
     }
 
     private func prepare() {
@@ -579,6 +603,14 @@ struct LanScanView: View {
         rebuildHosts(ping: pingSet, udp: udpSet, open: openMap)
         progress = 1
         statusText = "扫描完成"
+        scanStore.add(
+            startIP: startIP,
+            endIP: endIP,
+            portsText: portsText,
+            hosts: hosts.map {
+                ScanHostRecord(ip: $0.ip, ports: $0.ports, ping: $0.ping, udp: $0.udp, isSelf: $0.isSelf)
+            }
+        )
         scanning = false
     }
 }

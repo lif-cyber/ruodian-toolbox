@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import WebKit
 
-// MARK: - 应用内设备网页浏览器
+// MARK: - 应用内设备网页浏览器（自动探测管理页 + 账号密码弹窗）
 
 final class WebBox: ObservableObject {
     weak var webView: WKWebView?
@@ -17,18 +17,56 @@ final class WebBox: ObservableObject {
     func goForward() { webView?.goForward() }
 }
 
-struct DeviceWebTarget: Identifiable {
+/// 打开一台设备网页时传入的请求
+struct DeviceWebRequest: Identifiable {
     let id = UUID()
-    let host: String
-    let urls: [URL]
+    let ip: String
+    let ports: [UInt16]
+}
+
+/// 处理 WKWebView 的 HTTP Basic / Digest 认证挑战，交给 SwiftUI 弹窗输入账号密码
+final class WebAuthBox: ObservableObject {
+    struct Prompt: Identifiable {
+        let id = UUID()
+        let host: String
+        let realm: String
+        let previousFailure: Bool
+    }
+
+    @Published var prompt: Prompt?
+    private var pending: ((URLCredential?) -> Void)?
+    var cache: [String: URLCredential] = [:]
+
+    func begin(host: String, realm: String, previousFailure: Bool, completion: @escaping (URLCredential?) -> Void) {
+        if let old = pending { old(nil) }
+        pending = completion
+        prompt = Prompt(host: host, realm: realm, previousFailure: previousFailure)
+    }
+
+    func submit(user: String, password: String) {
+        let cred = URLCredential(user: user, password: password, persistence: .forSession)
+        let cb = pending
+        pending = nil
+        prompt = nil
+        cb?(cred)
+    }
+
+    func cancel() {
+        let cb = pending
+        pending = nil
+        prompt = nil
+        cb?(nil)
+    }
 }
 
 struct WebViewRepresentable: UIViewRepresentable {
     let url: URL
     let box: WebBox
+    let authBox: WebAuthBox
     let onLoading: (Bool) -> Void
     let onError: (String?) -> Void
     let onNav: (Bool, Bool) -> Void
+    let onInspect: (String, String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -78,6 +116,14 @@ struct WebViewRepresentable: UIViewRepresentable {
             parent.onLoading(false)
             parent.onError(nil)
             parent.onNav(webView.canGoBack, webView.canGoForward)
+            let js = "(function(){try{return (document.title||'') + '\\n' + ((document.body && document.body.innerText) ? document.body.innerText.slice(0,1200) : '');}catch(e){return '';}})()"
+            webView.evaluateJavaScript(js) { [weak self] res, _ in
+                guard let self = self, let s = res as? String else { return }
+                let parts = s.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+                let title = parts.first.map(String.init) ?? ""
+                let text = parts.count > 1 ? String(parts[1]) : ""
+                self.parent.onInspect(title, text)
+            }
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -98,6 +144,34 @@ struct WebViewRepresentable: UIViewRepresentable {
             let space = challenge.protectionSpace
             if space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust {
                 completionHandler(.useCredential, URLCredential(trust: trust))
+                return
+            }
+            let authMethods = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
+            if authMethods.contains(space.authenticationMethod) {
+                let key = "\(space.host):\(space.port):\(space.realm)"
+                if challenge.previousFailureCount > 0 {
+                    parent.authBox.cache[key] = nil
+                }
+                if challenge.previousFailureCount == 0, let cached = parent.authBox.cache[key] {
+                    completionHandler(.useCredential, cached)
+                    return
+                }
+                let authBox = parent.authBox
+                let hostText = (space.port == 80 || space.port == 443) ? space.host : "\(space.host):\(space.port)"
+                let realm = space.realm
+                let failed = challenge.previousFailureCount > 0
+                DispatchQueue.main.async {
+                    authBox.begin(host: hostText, realm: realm, previousFailure: failed) { [weak self] cred in
+                        guard let cred = cred else {
+                            completionHandler(.cancelAuthenticationChallenge, nil)
+                            return
+                        }
+                        if let box = self?.parent.authBox {
+                            box.cache[key] = cred
+                        }
+                        completionHandler(.useCredential, cred)
+                    }
+                }
                 return
             }
             completionHandler(.performDefaultHandling, nil)
@@ -131,107 +205,229 @@ struct WebViewRepresentable: UIViewRepresentable {
 }
 
 struct DeviceWebView: View {
-    let target: DeviceWebTarget
+    let host: String
+    let ports: [UInt16]
+
     @Environment(\.dismiss) private var dismiss
     @StateObject private var box = WebBox()
-    @State private var currentURL: URL
-    @State private var isLoading = true
+    @StateObject private var authBox = WebAuthBox()
+
+    @State private var phase: Phase = .discovering
+    @State private var discovery: WebDiscovery? = nil
+    @State private var urls: [URL] = []
+    @State private var currentURL: URL? = nil
+    @State private var isLoading = false
     @State private var errorMessage: String? = nil
     @State private var canBack = false
     @State private var canForward = false
+    @State private var webErrorDetected = false
+    @State private var reviewRawPage = false
+    @State private var authUser = ""
+    @State private var authPass = ""
 
-    init(target: DeviceWebTarget) {
-        self.target = target
-        _currentURL = State(initialValue: target.urls[0])
-    }
+    private enum Phase { case discovering, browsing }
 
     private var titleText: String {
-        if let host = currentURL.host {
-            if let port = currentURL.port { return "\(host):\(port)" }
-            return host
+        if let u = currentURL, let h = u.host {
+            if let p = u.port { return "\(h):\(p)" }
+            return h
         }
-        return target.host
+        return host
     }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if isLoading {
-                    ProgressView().progressViewStyle(.linear).tint(AppTheme.accent)
-                }
-                ZStack {
-                    WebViewRepresentable(
-                        url: currentURL,
-                        box: box,
-                        onLoading: { isLoading = $0 },
-                        onError: { errorMessage = $0 },
-                        onNav: { back, forward in
-                            canBack = back
-                            canForward = forward
+            ZStack {
+                if phase == .discovering {
+                    discoveringView
+                } else if let url = currentURL {
+                    VStack(spacing: 0) {
+                        if isLoading {
+                            ProgressView().progressViewStyle(.linear).tint(AppTheme.accent)
                         }
-                    )
-                    if let msg = errorMessage {
-                        errorOverlay(msg)
+                        ZStack {
+                            WebViewRepresentable(
+                                url: url,
+                                box: box,
+                                authBox: authBox,
+                                onLoading: { isLoading = $0 },
+                                onError: { msg in
+                                    errorMessage = msg
+                                    if msg != nil { webErrorDetected = false }
+                                },
+                                onNav: { back, forward in
+                                    canBack = back
+                                    canForward = forward
+                                },
+                                onInspect: { title, text in
+                                    let bad = WebPageClassifier.isEmbeddedErrorPage(title: title, text: text)
+                                    if bad != webErrorDetected { webErrorDetected = bad }
+                                }
+                            )
+                            if let msg = errorMessage {
+                                errorOverlay(msg)
+                            } else if shouldShowDiagnostic {
+                                diagnosticOverlay
+                            }
+                        }
                     }
                 }
             }
-            .navigationTitle(titleText)
+            .navigationTitle(phase == .discovering ? host : titleText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Button {
-                        box.goBack()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                    }
-                    .disabled(!canBack)
+                if phase == .browsing {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button {
+                            box.goBack()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .disabled(!canBack)
 
-                    Button {
-                        box.goForward()
-                    } label: {
-                        Image(systemName: "chevron.right")
-                    }
-                    .disabled(!canForward)
+                        Button {
+                            box.goForward()
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .disabled(!canForward)
 
-                    Spacer()
+                        Spacer()
 
-                    Button {
-                        retry()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
+                        Button {
+                            retry()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
 
-                    Spacer()
+                        Spacer()
 
-                    if target.urls.count > 1 {
-                        Menu {
-                            ForEach(target.urls, id: \.absoluteString) { u in
-                                Button {
-                                    switchTo(u)
-                                } label: {
-                                    if u == currentURL {
-                                        Label(u.absoluteString, systemImage: "checkmark")
-                                    } else {
-                                        Text(u.absoluteString)
+                        if urls.count > 1 {
+                            Menu {
+                                ForEach(urls, id: \.absoluteString) { u in
+                                    Button {
+                                        switchTo(u)
+                                    } label: {
+                                        if u == currentURL {
+                                            Label(menuTitle(u), systemImage: "checkmark")
+                                        } else {
+                                            Text(menuTitle(u))
+                                        }
                                     }
                                 }
+                            } label: {
+                                Image(systemName: "list.bullet")
                             }
-                        } label: {
-                            Image(systemName: "list.bullet")
                         }
-                    }
 
-                    Button {
-                        UIApplication.shared.open(currentURL)
-                    } label: {
-                        Image(systemName: "safari")
+                        Button {
+                            if let u = currentURL { UIApplication.shared.open(u) }
+                        } label: {
+                            Image(systemName: "safari")
+                        }
                     }
                 }
             }
         }
+        .task { await startDiscovery() }
+        .onDisappear { authBox.cancel() }
+        .onChange(of: authBox.prompt?.id) { _ in
+            authPass = ""
+        }
+        .alert("需要登录", isPresented: authAlertBinding) {
+            TextField("用户名", text: $authUser)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("密码", text: $authPass)
+            Button("登录") {
+                let user = authUser.trimmingCharacters(in: .whitespaces)
+                authBox.submit(user: user, password: authPass)
+                authPass = ""
+            }
+            Button("取消", role: .cancel) {
+                authBox.cancel()
+            }
+        } message: {
+            Text(authMessage)
+        }
+    }
+
+    // MARK: - 子视图
+
+    private var discoveringView: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .controlSize(.large)
+            Text("正在探测管理页…")
+                .font(.headline)
+            Text(host)
+                .font(.system(.body, design: .monospaced).weight(.semibold))
+            Text("自动尝试 HTTP / HTTPS 和常见登录路径，最多等待几秒")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppTheme.pageBG)
+    }
+
+    private var shouldShowDiagnostic: Bool {
+        guard phase == .browsing, errorMessage == nil, !reviewRawPage else { return false }
+        if webErrorDetected { return true }
+        if let d = discovery, d.goodURL == nil, d.reachable { return true }
+        return false
+    }
+
+    private var diagnosisText: String {
+        let kind = discovery?.bestErrorKind
+        if webErrorDetected || kind == .errorPage || kind == .notFound {
+            return "这台设备的网页服务能连上，但返回的是“页面未找到”错误页。常见原因：\n① 摄像头/录像机没有本地网页管理，只能用厂商 App 或电脑客户端配置；\n② 真正的管理端口不是这个，可回工具箱用「端口检测」扫一遍；\n③ 设备网页文件损坏或被固件禁用。\n已自动试过常见网页端口和登录路径。"
+        }
+        if kind == .nonHTML {
+            return "这个端口有服务响应，但返回的不是网页（可能是接口或 SDK 服务）。可以在底部「地址」菜单里换其他端口试试。"
+        }
+        if kind == .serverError {
+            return "设备返回了服务器错误，网页服务可能异常。可以点重试，或在底部换个地址试试。"
+        }
+        return "设备有响应，但没找到可用的管理页面。可以在底部「地址」菜单里手动切换其他地址。"
+    }
+
+    private var diagnosticOverlay: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "questionmark.circle")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text("这台设备没有可用的本地管理页")
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            Text(host)
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Text(diagnosisText)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if let server = discovery?.server, !server.isEmpty {
+                Text("网页服务：\(server)")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            Button {
+                reviewRawPage = true
+            } label: {
+                Text("仍然查看原页面").padding(.horizontal, 10)
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(20)
+        .frame(maxWidth: 330)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(20)
     }
 
     @ViewBuilder
@@ -241,7 +437,7 @@ struct DeviceWebView: View {
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
             Text("打不开这个地址").font(.headline)
-            Text(currentURL.absoluteString)
+            Text(currentURL?.absoluteString ?? "http://\(host)")
                 .font(.system(.footnote, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -256,12 +452,12 @@ struct DeviceWebView: View {
             }
             .buttonStyle(.borderedProminent)
 
-            if target.urls.count > 1 {
+            if urls.count > 1 {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("换个地址试试：")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    ForEach(target.urls.filter { $0 != currentURL }, id: \.absoluteString) { u in
+                    ForEach(urls.filter { $0 != currentURL }, id: \.absoluteString) { u in
                         Button(u.absoluteString) { switchTo(u) }
                             .font(.footnote)
                     }
@@ -275,15 +471,63 @@ struct DeviceWebView: View {
         .padding(20)
     }
 
-    private func retry() {
+    // MARK: - 登录弹窗
+
+    private var authAlertBinding: Binding<Bool> {
+        Binding(
+            get: { authBox.prompt != nil },
+            set: { newValue in
+                if !newValue { authBox.cancel() }
+            }
+        )
+    }
+
+    private var authMessage: String {
+        guard let p = authBox.prompt else { return "" }
+        var s = "\(p.host) 要求输入账号密码"
+        if !p.realm.isEmpty { s += "（\(p.realm)）" }
+        if p.previousFailure { s += "\n上次输入的账号或密码不对，请重试。" }
+        return s
+    }
+
+    // MARK: - 动作
+
+    @MainActor
+    private func startDiscovery() async {
+        guard phase == .discovering else { return }
+        let result = await WebEntryFinder.discover(ip: host, openPorts: ports)
+        guard !Task.isCancelled else { return }
+        discovery = result
+        urls = result.rankedURLs
+        let start = result.goodURL ?? result.rankedURLs.first ?? URL(string: "http://\(host)")!
+        currentURL = start
         errorMessage = nil
+        webErrorDetected = false
+        reviewRawPage = false
         isLoading = true
-        box.load(currentURL)
+        phase = .browsing
+    }
+
+    private func menuTitle(_ u: URL) -> String {
+        if let good = discovery?.goodURL, good == u { return "\(u.absoluteString)（推荐）" }
+        return u.absoluteString
+    }
+
+    private func retry() {
+        authBox.cancel()
+        errorMessage = nil
+        webErrorDetected = false
+        reviewRawPage = false
+        isLoading = true
+        if let u = currentURL { box.load(u) }
     }
 
     private func switchTo(_ u: URL) {
         guard u != currentURL else { return }
+        authBox.cancel()
         errorMessage = nil
+        webErrorDetected = false
+        reviewRawPage = false
         isLoading = true
         currentURL = u
     }

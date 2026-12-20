@@ -40,6 +40,13 @@ jobs:
           swiftc -O Sources/Core/IPMath.swift Sources/Core/HostProbe.swift tools/probe_test/main.swift -o build/probetest
           ./build/probetest | tee build/probetest.log
 
+      - name: Web entry classifier self-test
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/WebProbe.swift tools/webprobe_test/main.swift -o build/webprobetest
+          ./build/webprobetest | tee build/webprobetest.log
+
       - name: Build for simulator
         run: |
           set -euo pipefail
@@ -69,7 +76,7 @@ jobs:
           test -d "$APP"
           xcrun simctl install "$UDID" "$APP"
           mkdir -p build/screenshots
-          for screen in home myip portcheck lanscan dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
+          for screen in home myip portcheck lanscan scanhistory scanrecord dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
             if [ "$screen" = "home" ]; then
               xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" || true
             else

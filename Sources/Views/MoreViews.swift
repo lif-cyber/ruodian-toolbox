@@ -320,6 +320,8 @@ struct AboutView: View {
                     featureRow("子网计算器 / VLSM 划分 / IP 范围↔CIDR")
                     featureRow("IP 转换 / MAC 厂商查询（离线 4 万条 OUI）")
                     featureRow("端口检测 / 局域网扫描（Ping + UDP + 端口三合一）")
+                    featureRow("扫描记录自动保存（最近 20 次，可重扫、可点设备开网页）")
+                    featureRow("设备管理页自动探测（常见端口与登录路径、自签 HTTPS、账号密码登录框）")
                     featureRow("DNS 多服务器查询 / HTTP 检测 / 网站可用性 / Whois")
                     featureRow("我的 IP 与归属地查询")
                     featureRow("监控存储容量计算 / PoE 功率计算")
@@ -329,7 +331,8 @@ struct AboutView: View {
 
                 Section("数据与权限说明") {
                     Text("• 子网、VLSM、码率换算等计算全部在本机完成，不联网也能用。")
-                    Text("• 局域网扫描需要授予“本地网络”权限；扫描先用 Ping 和 UDP 发现主机，再探测填写的 TCP 端口。iOS 不允许读取其他设备的 MAC 地址，因此只显示 IP、发现方式和开放端口。")
+                    Text("• 局域网扫描需要授予“本地网络”权限；扫描先用 Ping 和 UDP 发现主机，再探测填写的 TCP 端口。iOS 不允许读取其他设备的 MAC 地址，因此只显示 IP、发现方式和开放端口。扫描结果只保存在本机，可随时在「记录」里删除或清空。")
+                    Text("• 打开设备管理页时，App 会自动尝试常见网页端口和登录路径；摄像头/录像机没有本地网页管理页时，会自动识别其错误页并给出中文说明。")
                     Text("• 公网 IP、归属地、DNS、Whois 等功能需要联网，并使用公共接口（ipify、ipwho.is、RDAP、Cloudflare / 阿里 / DNSPod / Google DNS）。")
                     Text("• 所有探测只发起主动连接，不会修改任何设备配置。请仅用于你自己拥有或已获授权的网络与设备。")
                 }
