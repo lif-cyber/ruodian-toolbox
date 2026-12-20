@@ -165,7 +165,7 @@ struct ScanRecordDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     KVRow(k: "扫描时间", v: ScanDateFormat.text(record.date))
                     KVRow(k: "扫描范围", v: "\(record.startIP) ~ \(record.endIP)", mono: true)
-                    KVRow(k: "探测端口", v: record.portsText.isEmpty ? "未探测" : record.portsText, mono: true)
+                    KVRow(k: "探测端口", v: record.portsText.isEmpty ? "未探测" : record.portsText.replacingOccurrences(of: ",", with: ", "), mono: true)
                     KVRow(k: "在线主机", v: "\(record.hosts.count) 台")
                     if let onRescan {
                         ActionButton(title: "用此范围重新扫描", icon: "arrow.clockwise") {

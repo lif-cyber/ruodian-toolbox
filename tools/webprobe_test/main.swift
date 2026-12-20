@@ -44,6 +44,8 @@ allOK = check("HTTP 404 classified as notFound",
 let bases = WebEntryFinder.baseCandidates(ip: "192.168.1.245", openPorts: [80, 554, 8000]).map { $0.absoluteString }
 allOK = check("base candidates start with http://ip", bases.first == "http://192.168.1.245") && allOK
 allOK = check("base candidates include port 8000 and https", bases.contains("http://192.168.1.245:8000") && bases.contains("https://192.168.1.245")) && allOK
+let customBases = WebEntryFinder.baseCandidates(ip: "192.168.1.50", openPorts: [8888]).map { $0.absoluteString }
+allOK = check("custom reported port 8888 is probed first", customBases.first == "http://192.168.1.50:8888") && allOK
 
 // 7. 标题提取
 allOK = check("title extraction", WebPageClassifier.title(in: "<html><head><TITLE> 登录页 </TITLE></head></html>") == "登录页") && allOK

@@ -147,6 +147,10 @@ enum WebEntryFinder {
         for item in webPortOrder where openPorts.contains(item.port) {
             add(item.scheme, item.port)
         }
+        // SADP / ONVIF 报出来的自定义 HTTP 端口（不在常见列表里）也要直接尝试
+        for p in openPorts where p > 0 && !webPortOrder.contains(where: { $0.port == p }) {
+            add("http", p)
+        }
         add("http", 80)
         add("https", 443)
         return Array(urls.prefix(8))
@@ -157,7 +161,7 @@ enum WebEntryFinder {
         req.timeoutInterval = 2.2
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.httpMethod = "GET"
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) RuoDianToolbox/1.2", forHTTPHeaderField: "User-Agent")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) RuoDianToolbox/1.3", forHTTPHeaderField: "User-Agent")
         req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         do {
             let (data, resp) = try await session.data(for: req)

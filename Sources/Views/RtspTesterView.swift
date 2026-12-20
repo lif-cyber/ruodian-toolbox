@@ -129,7 +129,7 @@ struct RtspTesterView: View {
                 }
                 .padding(.vertical, 1)
             }
-            ActionButton(title: testing ? "测试中…" : "开始测试（OPTIONS + DESCRIBE）", icon: "play.circle.fill", disabled: testing) {
+            ActionButton(title: testing ? "测试中…" : "开始测试", icon: "play.circle.fill", disabled: testing) {
                 Task { await runTest() }
             }
             Text("留空用户名密码 = 不带认证直接测试；海康/大华常见为 Basic 或 Digest 认证，账号密码一般就是摄像头激活时设置的。")
