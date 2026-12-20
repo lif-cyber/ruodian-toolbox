@@ -70,22 +70,26 @@ jobs:
             | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' \
             | tail -1)"
           if [ -z "$UDID" ]; then echo "no simulator"; exit 0; fi
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b || true
+          # 给每个 simctl 调用加超时，避免模拟器卡死时整个 job 无限等待
+          run_lim() { local secs="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$secs" "$@"; }
+          run_lim 60 xcrun simctl boot "$UDID" || true
+          run_lim 180 xcrun simctl bootstatus "$UDID" -b || true
           APP="build/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app"
           test -d "$APP"
-          xcrun simctl install "$UDID" "$APP"
+          run_lim 60 xcrun simctl install "$UDID" "$APP" || true
           mkdir -p build/screenshots
+          START_SEC=$SECONDS
           for screen in home myip portcheck lanscan scanhistory scanrecord dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
+            if [ $((SECONDS - START_SEC)) -gt 540 ]; then echo "SCREENSHOT_TIME_BUDGET_EXCEEDED before ${screen}"; break; fi
             if [ "$screen" = "home" ]; then
-              xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" || true
+              run_lim 25 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" || true
             else
-              xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen "$screen" || true
+              run_lim 25 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen "$screen" || true
             fi
             ok=0
             for attempt in 1 2 3 4 5; do
               if [ "$attempt" = "1" ]; then sleep 8; else sleep 4; fi
-              xcrun simctl io "$UDID" screenshot "build/screenshots/${screen}.png" >/dev/null 2>&1 || true
+              run_lim 12 xcrun simctl io "$UDID" screenshot "build/screenshots/${screen}.png" >/dev/null 2>&1 || true
               sz=$(stat -f%z "build/screenshots/${screen}.png" 2>/dev/null || echo 0)
               echo "CAPTURE ${screen} attempt=${attempt} bytes=${sz}"
               # 白屏(约75KB)或停在系统桌面(壁纸约2.8MB)都视为没拍到，继续等
@@ -95,7 +99,7 @@ jobs:
           done
           ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i ruodian > build/screenshots/_crashes.txt || echo "NO_CRASH_REPORTS" > build/screenshots/_crashes.txt
           cat build/screenshots/_crashes.txt
-          xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          run_lim 20 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
           ls -l build/screenshots
 
       - name: Archive (unsigned)
