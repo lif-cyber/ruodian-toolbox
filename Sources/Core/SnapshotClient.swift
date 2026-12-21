@@ -268,7 +268,7 @@ private struct SnapshotCredential {
     }
 }
 
-private struct HTTPProbeResult {
+private struct SnapshotHTTPResponse {
     let status: Int
     let contentType: String?
     let wwwAuthenticate: String?
@@ -296,7 +296,7 @@ enum SnapshotClient {
     }
 
     private enum RawResult {
-        case response(HTTPProbeResult)
+        case response(SnapshotHTTPResponse)
         case timeout
         case network(String)
     }
@@ -820,7 +820,7 @@ private final class SnapshotHTTPConnection {
         return nil
     }
 
-    func request(path: String, host: String, port: UInt16, authHeader: String?, deadline: Date) throws -> HTTPProbeResult {
+    func request(path: String, host: String, port: UInt16, authHeader: String?, deadline: Date) throws -> SnapshotHTTPResponse {
         var lines: [String] = []
         lines.append("GET \(path) HTTP/1.1")
         lines.append("Host: \(port == 80 ? host : "\(host):\(port)")")
@@ -884,7 +884,7 @@ private final class SnapshotHTTPConnection {
             body = Data(buffer)
         }
 
-        return HTTPProbeResult(
+        return SnapshotHTTPResponse(
             status: status,
             contentType: headers["content-type"],
             wwwAuthenticate: headers["www-authenticate"],
