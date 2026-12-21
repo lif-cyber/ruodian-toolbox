@@ -28,7 +28,16 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          set -euo pipefail
+          if curl -fsSL --retry 3 --max-time 120 -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip; then
+            rm -rf /tmp/xcodegen && unzip -q /tmp/xcodegen.zip -d /tmp
+            chmod +x /tmp/xcodegen/bin/xcodegen /tmp/xcodegen/install.sh
+            sudo PREFIX=/usr/local /tmp/xcodegen/install.sh /usr/local
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          fi
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
