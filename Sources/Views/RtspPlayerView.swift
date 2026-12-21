@@ -42,6 +42,9 @@ struct LivePlayerPrefill: Identifiable {
     let username: String
     let password: String
     var title: String? = nil
+    var vendor: String? = nil
+    var model: String? = nil
+    var source: String = ""
 }
 
 // MARK: - 实时画面页面
@@ -54,13 +57,20 @@ struct RtspPlayerView: View {
     @State private var showPassword = false
     @State private var didAutoStart = false
     private let prefillName: String?
+    private let prefillVendor: String?
+    private let prefillModel: String?
+    private let prefillSource: String
     private let autoStart: Bool
 
-    init(initialURL: String, username: String = "", password: String = "", prefillName: String? = nil, autoStart: Bool = true) {
+    init(initialURL: String, username: String = "", password: String = "", prefillName: String? = nil,
+         vendor: String? = nil, model: String? = nil, source: String = "", autoStart: Bool = true) {
         _urlText = State(initialValue: initialURL)
         _username = State(initialValue: username)
         _password = State(initialValue: password)
         self.prefillName = prefillName
+        self.prefillVendor = vendor
+        self.prefillModel = model
+        self.prefillSource = source
         self.autoStart = autoStart
     }
 
@@ -92,6 +102,9 @@ struct RtspPlayerView: View {
         }
         .onChange(of: controller.state) { newState in
             UIApplication.shared.isIdleTimerDisabled = (newState == .playing)
+            if newState == .playing, !controller.resolvedURL.isEmpty, controller.resolvedURL != urlText {
+                urlText = controller.resolvedURL
+            }
         }
     }
 
@@ -223,6 +236,17 @@ struct RtspPlayerView: View {
             if !controller.codecText.isEmpty { KVRow(k: "视频编码", v: controller.codecText) }
             if !controller.resolutionText.isEmpty { KVRow(k: "分辨率", v: controller.resolutionText) }
             if !controller.fpsText.isEmpty { KVRow(k: "帧率", v: controller.fpsText) }
+            if !controller.resolvedURL.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("实际取流地址").font(.caption).foregroundStyle(.secondary)
+                    Text(controller.resolvedURL)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .lineLimit(3)
+                }
+                .padding(.top, 2)
+            }
         }
         .card()
     }
@@ -234,7 +258,7 @@ struct RtspPlayerView: View {
                 Text("没有出画面").font(.headline).foregroundStyle(AppTheme.red)
             }
             ErrorNote(text: msg)
-            Text("先看下面的「出画面小贴士」逐条试一下，再点「重新连接」。")
+            Text("连不上时 App 会自动挨个尝试常见品牌地址；也可以点下面「全部品牌模板」手动选，或把摄像头型号和报错文字发给我。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -281,20 +305,9 @@ struct RtspPlayerView: View {
                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
-            Text("码流模板（点一下切换路径，IP 和端口沿用上面的地址）")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 2)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(RtspTemplates.presets) { p in
-                        Chip(text: p.title, selected: currentPath == p.path) {
-                            applyPreset(p.path)
-                        }
-                    }
-                }
-                .padding(.vertical, 1)
-            }
+            RtspPresetPicker(urlText: $urlText, username: username, password: password,
+                             vendor: prefillVendor, model: prefillModel, source: prefillSource,
+                             note: "码流模板（点一下切换路径，IP 和端口沿用上面的地址；模板不对会自动换其他品牌试）")
             ActionButton(title: actionTitle, icon: actionIcon) {
                 if isActive {
                     controller.stop()
@@ -319,7 +332,13 @@ struct RtspPlayerView: View {
                 .foregroundStyle(.secondary)
 
             Text("出画面小贴士").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
-            Text("• 一直转圈或提示等待画面：先点上面「海康 · 子码流」或「大华 · 子码流」，子码流分辨率低、带宽小，出画面最快。")
+            Text("• 常见品牌（海康、大华、水星/TP-LINK、宇视、萤石、乐橙、雄迈/乔安、天视通、天地伟业、有看头等）都内置了模板；当前模板不对时 App 会自动挨个尝试常见地址，出画面后会在上方显示实际取流地址。")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("• 萤石摄像头：先在「萤石云视频」App → 我的 → 工具 → 局域网设备预览 → 设置 → 更多设置 → 本地服务开关里打开 RTSP；密码是机身标签上的验证码，不是萤石云登录密码。")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("• 乐橙摄像头：密码是 App 里「高级设置 → RTSP 密码」设置的密码；水星/TP-LINK 一般用设备激活时的登录密码（用户名 admin）。")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("• 一直转圈或提示等待画面：先点上面「子码流」模板，分辨率低、带宽小，出画面最快。")
                 .font(.caption).foregroundStyle(.secondary)
             Text("• 提示 401 / 用户名或密码不对：用摄像头网页后台能登录的账号密码；海康、大华通常是激活设备时设置的密码。")
                 .font(.caption).foregroundStyle(.secondary)
@@ -337,29 +356,13 @@ struct RtspPlayerView: View {
 
     // MARK: 操作
 
-    private var currentPath: String? {
-        guard let p = RtspClient.normalizeURL(urlText) else { return nil }
-        let uri = p.uri
-        if let range = uri.range(of: "rtsp://") {
-            let after = uri[range.upperBound...]
-            if let slash = after.firstIndex(of: "/") {
-                return String(after[slash...])
-            }
-        }
-        return nil
-    }
-
-    private func applyPreset(_ path: String) {
-        if let p = RtspClient.normalizeURL(urlText) {
-            urlText = "rtsp://\(p.host):\(p.port)\(path)"
-        } else {
-            urlText = "rtsp://192.168.1.64:554\(path)"
-        }
-    }
-
     private func startPlayback() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        let url = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
-        controller.start(urlString: url, username: username.trimmingCharacters(in: .whitespaces), password: password)
+        let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = RtspTemplates.patchCredentialsInURL(raw, username: u, password: password)
+        if url != urlText { urlText = url }
+        controller.start(urlString: url, username: u, password: password,
+                         vendor: prefillVendor, model: prefillModel, source: prefillSource)
     }
 }

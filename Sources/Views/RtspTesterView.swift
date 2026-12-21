@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - 摄像头 RTSP 地址模板
+// MARK: - 摄像头 RTSP 地址预填
 
 struct RtspPrefill: Identifiable {
     let id = UUID()
@@ -8,36 +8,9 @@ struct RtspPrefill: Identifiable {
     let port: UInt16
     let templateName: String
     let path: String
-}
-
-enum RtspTemplates {
-    struct Preset: Identifiable {
-        let id = UUID()
-        let title: String
-        let path: String
-    }
-
-    static let presets: [Preset] = [
-        Preset(title: "海康 · 通道1主码流", path: "/Streaming/Channels/101"),
-        Preset(title: "海康 · 通道1子码流", path: "/Streaming/Channels/102"),
-        Preset(title: "海康（旧固件）", path: "/h264/ch1/main/av_stream"),
-        Preset(title: "大华 · 通道1主码流", path: "/cam/realmonitor?channel=1&subtype=0"),
-        Preset(title: "大华 · 子码流", path: "/cam/realmonitor?channel=1&subtype=1")
-    ]
-
-    static func path(for vendor: String?, source: String) -> String {
-        let v = ((vendor ?? "") + " " + source).lowercased()
-        if v.contains("dahua") || v.contains("大华") { return "/cam/realmonitor?channel=1&subtype=0" }
-        if v.contains("hik") || v.contains("海康") { return "/Streaming/Channels/101" }
-        return "/Streaming/Channels/101"
-    }
-
-    static func name(for vendor: String?, source: String) -> String {
-        let v = ((vendor ?? "") + " " + source).lowercased()
-        if v.contains("dahua") || v.contains("大华") { return "大华模板" }
-        if v.contains("hik") || v.contains("海康") { return "海康模板" }
-        return "通用模板（海康路径）"
-    }
+    var vendor: String? = nil
+    var model: String? = nil
+    var source: String = ""
 }
 
 // MARK: - RTSP 取流测试
@@ -53,11 +26,18 @@ struct RtspTesterView: View {
     @State private var elapsed: String = ""
     @State private var livePrefill: LivePlayerPrefill? = nil
     private let prefillName: String?
+    private let prefillVendor: String?
+    private let prefillModel: String?
+    private let prefillSource: String
 
     init(prefill: RtspPrefill? = nil) {
         self.prefillName = prefill?.templateName
+        self.prefillVendor = prefill?.vendor
+        self.prefillModel = prefill?.model
+        self.prefillSource = prefill?.source ?? ""
         if let p = prefill {
-            _urlText = State(initialValue: "rtsp://\(p.ip):\(p.port)\(p.path)")
+            let path = RtspTemplates.applyPlaceholders(p.path, username: "admin", password: "")
+            _urlText = State(initialValue: "rtsp://\(p.ip):\(p.port)\(path)")
         } else {
             _urlText = State(initialValue: "rtsp://192.168.1.64:554/Streaming/Channels/101")
         }
@@ -80,7 +60,8 @@ struct RtspTesterView: View {
         .sheet(item: $livePrefill) { p in
             NavigationStack {
                 RtspPlayerView(initialURL: p.url, username: p.username, password: p.password,
-                               prefillName: p.title, autoStart: true)
+                               prefillName: p.title, vendor: p.vendor, model: p.model, source: p.source,
+                               autoStart: true)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("关闭") { livePrefill = nil }
@@ -128,20 +109,9 @@ struct RtspTesterView: View {
                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
-            Text("地址模板（点一下换成对应路径，IP 和端口沿用上面的地址）")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 2)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(RtspTemplates.presets) { p in
-                        Chip(text: p.title, selected: currentPath == p.path) {
-                            applyPreset(p.path)
-                        }
-                    }
-                }
-                .padding(.vertical, 1)
-            }
+            RtspPresetPicker(urlText: $urlText, username: username, password: password,
+                             vendor: prefillVendor, model: prefillModel, source: prefillSource,
+                             note: "地址模板（点一下换成对应路径，IP 和端口沿用上面的地址；也可以点下面「全部品牌模板」）")
             ActionButton(title: testing ? "测试中…" : "开始测试", icon: "play.circle.fill", disabled: testing) {
                 Task { await runTest() }
             }
@@ -218,7 +188,8 @@ struct RtspTesterView: View {
             }
 
             Button {
-                livePrefill = LivePlayerPrefill(url: r.url, username: username, password: password, title: "RTSP 测试结果")
+                livePrefill = LivePlayerPrefill(url: r.url, username: username, password: password, title: "RTSP 测试结果",
+                                                vendor: prefillVendor, model: prefillModel, source: prefillSource)
             } label: {
                 Label("看实时画面", systemImage: "play.circle.fill")
                     .font(.subheadline.weight(.semibold))
@@ -255,7 +226,8 @@ struct RtspTesterView: View {
                 Text("可以这样排查：").font(.footnote.weight(.semibold))
                 Text("• 确认 IP 能通：先用「端口检测」测 \(hostPortText) 是否开放。")
                 Text("• 确认 RTSP 端口：海康默认 554，大华默认 554（部分改过）；地址格式 rtsp://IP:端口/路径。")
-                Text("• 确认路径：点上面的模板切换海康 / 大华路径；多通道 NVR 把 101 改成 201、301… 或 channel=2。")
+                Text("• 确认路径：点上面的「全部品牌模板」切换对应品牌路径；多通道 NVR 把 101 改成 201、301… 或 channel=2。")
+                Text("• 也可以直接点「看实时画面」，模板不对时 App 会自动逐个尝试常见品牌地址。")
                 Text("• 确认账号密码：先用摄像头网页后台能登录的账号；密码错会提示 401。")
                 Text("• 设备没开 RTSP：部分摄像头/门铃只支持私有协议或云平台，需要在网页后台或 NVR 里开启 RTSP/ONVIF。")
             }
@@ -275,26 +247,6 @@ struct RtspTesterView: View {
         .card()
     }
 
-    private var currentPath: String? {
-        guard let p = RtspClient.normalizeURL(urlText) else { return nil }
-        let uri = p.uri
-        if let range = uri.range(of: "rtsp://") {
-            let after = uri[range.upperBound...]
-            if let slash = after.firstIndex(of: "/") {
-                return String(after[slash...])
-            }
-        }
-        return nil
-    }
-
-    private func applyPreset(_ path: String) {
-        if let p = RtspClient.normalizeURL(urlText) {
-            urlText = "rtsp://\(p.host):\(p.port)\(path)"
-        } else {
-            urlText = "rtsp://192.168.1.64:554\(path)"
-        }
-    }
-
     private var hostPortText: String {
         guard let p = RtspClient.normalizeURL(urlText) else { return "RTSP 端口" }
         return "\(p.host):\(p.port)"
@@ -306,8 +258,11 @@ struct RtspTesterView: View {
         errorText = nil
         elapsed = ""
         testing = true
+        let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let patched = RtspTemplates.patchCredentialsInURL(urlText, username: u, password: password)
+        if patched != urlText { urlText = patched }
         let t0 = Date()
-        let r = await RtspClient.probe(urlString: urlText, username: username, password: password, timeout: 5)
+        let r = await RtspClient.probe(urlString: patched, username: u, password: password, timeout: 5)
         elapsed = String(format: "%.2f 秒", Date().timeIntervalSince(t0))
         testing = false
         switch r {

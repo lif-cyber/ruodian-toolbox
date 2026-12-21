@@ -18,6 +18,7 @@ import socket
 import sys
 import threading
 import time
+from urllib.parse import urlsplit
 
 MTU_PAYLOAD = 1200
 CHANNEL_RTP = 0
@@ -116,12 +117,13 @@ def check_auth(method, headers, auth_mode, user, password):
 
 
 class MockCamera:
-    def __init__(self, port, auth_mode, user, password, fixture, fps, codec="h264"):
+    def __init__(self, port, auth_mode, user, password, fixture, fps, codec="h264", allowed_path=None):
         self.port = port
         self.auth_mode = auth_mode
         self.user = user
         self.password = password
         self.codec = codec
+        self.allowed_path = allowed_path
         self.aus = load_access_units(fixture, codec)
         self.fps = fps
         self.ticks_per_frame = 90000 // fps
@@ -246,7 +248,14 @@ class MockCamera:
                     continue
 
                 if method == "DESCRIBE":
-                    base = f"rtsp://127.0.0.1:{self.port}/live/"
+                    req_path = urlsplit(url).path or "/"
+                    if self.allowed_path and req_path != self.allowed_path:
+                        log(f"  -> 404 path {req_path} != {self.allowed_path}")
+                        self.send_response(sock, cseq, 404, "Not Found")
+                        continue
+                    base = f"rtsp://127.0.0.1:{self.port}{self.allowed_path or '/live/'}"
+                    if not base.endswith("/"):
+                        base += "/"
                     self.send_response(sock, cseq, 200, "OK", {
                         "Content-Base": base,
                         "Content-Type": "application/sdp",
@@ -463,11 +472,12 @@ def main():
     ap.add_argument("--fixture", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixture.h264"))
     ap.add_argument("--codec", choices=["h264", "h265"], default="h264")
     ap.add_argument("--fps", type=int, default=12)
+    ap.add_argument("--path", default=None, help="只接受该路径的 DESCRIBE（其它路径返回 404），用于测试自动试路径")
     args = ap.parse_args()
     fixture = args.fixture
     if args.codec == "h265" and args.fixture.endswith("fixture.h264"):
         fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixture_h265.h264")
-    cam = MockCamera(args.port, args.auth, args.user, args.password, fixture, args.fps, codec=args.codec)
+    cam = MockCamera(args.port, args.auth, args.user, args.password, fixture, args.fps, codec=args.codec, allowed_path=args.path)
     try:
         cam.serve()
     except KeyboardInterrupt:

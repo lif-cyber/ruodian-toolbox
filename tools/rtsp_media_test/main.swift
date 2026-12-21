@@ -275,6 +275,68 @@ basicState.setChallenge("Basic realm=\"Cam\"")
 check(basicState.modeName == "Basic", "modeName Basic")
 check(basicState.header(method: "DESCRIBE", uri: "rtsp://x/") == "Basic " + Data("cam:12345".utf8).base64EncodedString(), "basic header value")
 
+// MARK: 7. 常见品牌模板 / 品牌识别 / 自动试连候选 / 占位符
+
+section("brand RTSP templates + auto candidates")
+check(RtspTemplates.brandKey(vendor: "MERCURY", source: "ONVIF", model: "MIPC3286W-4") == "tplink", "MERCURY MIPC -> tplink")
+check(RtspTemplates.path(for: "MERCURY", source: "ONVIF", model: "MIPC3286W-4") == "/stream1", "MERCURY main path /stream1")
+check(RtspTemplates.name(for: "MERCURY", source: "ONVIF", model: "MIPC3286W-4") == "水星/TP-LINK模板", "MERCURY template name")
+check(RtspTemplates.brandKey(vendor: nil, source: "ONVIF", model: "TL-IPC44AW") == "tplink", "TL-IPC model -> tplink")
+check(RtspTemplates.brandKey(vendor: "TP-LINK", source: "ONVIF") == "tplink", "TP-LINK vendor -> tplink")
+check(RtspTemplates.brandKey(vendor: "Hikvision", source: "SADP") == "hik", "Hikvision -> hik")
+check(RtspTemplates.path(for: "Hikvision", source: "SADP") == "/Streaming/Channels/101", "Hik main path")
+check(RtspTemplates.brandKey(vendor: "EZVIZ", source: "ONVIF") == "ezviz", "EZVIZ before hik")
+check(RtspTemplates.path(for: "EZVIZ", source: "ONVIF") == "/h264/ch1/main/av_stream", "EZVIZ main path")
+check(RtspTemplates.brandKey(vendor: "Dahua", source: "DHDiscover") == "dahua", "Dahua -> dahua")
+check(RtspTemplates.brandKey(vendor: "Imou", source: "ONVIF") == "imou", "Imou before dahua")
+check(RtspTemplates.path(for: "Imou", source: "ONVIF") == "/cam/realmonitor?channel=1&subtype=0", "Imou main path")
+check(RtspTemplates.brandKey(vendor: "Uniview", source: "ONVIF") == "uniview", "Uniview -> uniview")
+check(RtspTemplates.path(for: "Uniview", source: "ONVIF") == "/media/video1", "Uniview main path")
+check(RtspTemplates.brandKey(vendor: "Jooan", source: "ONVIF", model: "JA-C9") == "xm", "Jooan -> xm")
+check(RtspTemplates.brandKey(vendor: "Tiandy", source: "ONVIF") == "tiandy", "Tiandy -> tiandy")
+check(RtspTemplates.brandKey(vendor: "Topsee", source: "ONVIF") == "topsee", "Topsee -> topsee")
+check(RtspTemplates.brandKey(vendor: "Gwell", source: "ONVIF") == "gwell", "Gwell -> gwell")
+check(RtspTemplates.brandKey(vendor: "Reolink", source: "ONVIF") == "reolink", "Reolink -> reolink")
+check(RtspTemplates.brandKey(vendor: "Unknown", source: "ONVIF") == "generic", "unknown -> generic")
+check(RtspTemplates.groups.count >= 10, "at least 10 brand groups")
+check(RtspTemplates.groups.allSatisfy { g in
+    g.presets.contains { $0.role == .main } && g.presets.contains { $0.role == .sub }
+}, "every brand group has main and sub")
+let presetIDs = RtspTemplates.allPresets.map { $0.id }
+check(Set(presetIDs).count == presetIDs.count, "preset ids unique")
+
+let xmResolved = RtspTemplates.applyPlaceholders("/user={user}&password={pass}&channel=1&stream=0.sdp?real_stream", username: "", password: "a&b@c")
+check(xmResolved == "/user=admin&password=a%26b%40c&channel=1&stream=0.sdp?real_stream", "placeholder user default admin + encode password")
+let xmResolved2 = RtspTemplates.applyPlaceholders("/user={user}&password={pass}", username: "cam", password: "p w")
+check(xmResolved2 == "/user=cam&password=p%20w", "placeholder honors username + space encoding")
+
+let patched = RtspTemplates.patchCredentialsInURL("rtsp://192.168.1.50:554/user=admin&password=&channel=1&stream=0.sdp?real_stream", username: "admin", password: "Abc123!@")
+check(patched == "rtsp://192.168.1.50:554/user=admin&password=Abc123%21%40&channel=1&stream=0.sdp?real_stream", "patch query password in XM style URL")
+check(RtspTemplates.patchCredentialsInURL("rtsp://192.168.1.10:554/stream1", username: "admin", password: "x") == "rtsp://192.168.1.10:554/stream1", "normal URL untouched by credential patch")
+
+let mercuryCandidates = RtspTemplates.autoCandidates(currentURL: "rtsp://192.168.1.220:554/stream1", username: "admin", password: "pw",
+                                                    vendor: "MERCURY", model: "MIPC3286W-4", source: "ONVIF")
+check(mercuryCandidates.first == "rtsp://192.168.1.220:554/stream2", "Mercury sub stream is first fallback")
+check(!mercuryCandidates.contains("rtsp://192.168.1.220:554/stream1"), "current URL excluded from candidates")
+check(mercuryCandidates.contains("rtsp://192.168.1.220:554/stream1&channel=2"), "Mercury dual-lens alternate included")
+check(mercuryCandidates.contains("rtsp://192.168.1.220:554/Streaming/Channels/101"), "Hik main in fallback list")
+check(mercuryCandidates.contains("rtsp://192.168.1.220:554/cam/realmonitor?channel=1&subtype=0"), "Dahua main in fallback list")
+check(mercuryCandidates.contains("rtsp://192.168.1.220:554/media/video1"), "Uniview main in fallback list")
+check(mercuryCandidates.contains("rtsp://192.168.1.220:554/onvif1"), "generic ONVIF in fallback list")
+check(mercuryCandidates.allSatisfy { $0.hasPrefix("rtsp://192.168.1.220:554/") }, "candidates share host/port")
+
+let unknownCandidates = RtspTemplates.autoCandidates(currentURL: "rtsp://192.168.1.220:554/Streaming/Channels/101", username: "admin", password: "pw",
+                                                      vendor: nil, source: "ONVIF")
+check(unknownCandidates.first == "rtsp://192.168.1.220:554/cam/realmonitor?channel=1&subtype=0", "unknown brand tries Dahua main first")
+check(unknownCandidates.contains("rtsp://192.168.1.220:554/stream1"), "unknown brand tries TP-LINK /stream1")
+check(unknownCandidates.contains("rtsp://192.168.1.220:554/h264/ch1/main/av_stream"), "unknown brand tries Hik legacy path")
+check(!unknownCandidates.contains("rtsp://192.168.1.220:554/Streaming/Channels/101"), "current Hik main excluded")
+
+let xmCandidates = RtspTemplates.autoCandidates(currentURL: "rtsp://192.168.1.60:554/Streaming/Channels/101", username: "admin", password: "abc&123",
+                                                 vendor: nil, source: "ONVIF")
+check(xmCandidates.contains("rtsp://192.168.1.60:554/user=admin&password=abc%26123&channel=1&stream=0.sdp?real_stream"), "XM candidate gets encoded credentials")
+check(xmCandidates.contains("rtsp://192.168.1.60:554/user=admin&password=abc%26123&channel=1&stream=1.sdp?real_stream"), "XM sub candidate gets encoded credentials")
+
 // MARK: 汇总
 
 print("")

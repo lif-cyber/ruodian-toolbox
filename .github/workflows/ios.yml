@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build
-          swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspMedia.swift Sources/Core/RtspLiveStream.swift tools/rtsp_media_test/main.swift -o build/rtspmediatest
+          swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspMedia.swift Sources/Core/RtspLiveStream.swift Sources/Core/RtspPresets.swift tools/rtsp_media_test/main.swift -o build/rtspmediatest
           ./build/rtspmediatest | tee build/rtspmediatest.log
 
       - name: RTSP live mock-camera end-to-end test (H.264/H.265 + Digest / Basic / none / wrong password)
@@ -190,9 +190,9 @@ jobs:
           if-no-files-found: ignore
 
       # 用本地模拟摄像头（真实 H.264 / H.265 测试图 + Digest 认证）在模拟器里验证 RTSP 实时画面解码显示
-      - name: Simulator RTSP live playback smoke test (mock camera H.264 + H.265)
+      - name: Simulator RTSP live playback smoke test (mock camera H.264 + H.265 + auto path fallback)
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 12
         run: |
           set -euo pipefail
           run_lim() { local secs="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$secs" "$@"; }
@@ -207,7 +207,9 @@ jobs:
           MPID=$!
           python3 tools/rtsp_mock/mock_rtsp_server.py --port 18558 --auth digest --user admin --password admin123 --codec h265 --fixture tools/rtsp_mock/fixture_h265.h264 > build/mock_sim_h265.log 2>&1 &
           MPID2=$!
-          trap "kill $MPID $MPID2 2>/dev/null || true" EXIT
+          python3 tools/rtsp_mock/mock_rtsp_server.py --port 18559 --auth digest --user admin --password admin123 --path /stream1 > build/mock_sim_auto.log 2>&1 &
+          MPID3=$!
+          trap "kill $MPID $MPID2 $MPID3 2>/dev/null || true" EXIT
           sleep 1
           mkdir -p build/live
           echo "=== H.264 live ==="
@@ -228,6 +230,15 @@ jobs:
           tail -20 build/mock_sim.log || true
           echo "--- mock H265 camera log ---"
           tail -20 build/mock_sim_h265.log || true
+          echo "=== auto path fallback (start wrong Hik path, mock only accepts /stream1) ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen rtsplive -rtspurl "rtsp://127.0.0.1:18559/Streaming/Channels/101" -rtspuser admin -rtsppass admin123 || true
+          for i in 1 2 3 4 5 6; do
+            sleep 3
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/live/rtsp-auto-$i.png" >/dev/null 2>&1 || true
+            echo "AUTO SHOT $i bytes=$(stat -f%z "build/live/rtsp-auto-$i.png" 2>/dev/null || echo 0)"
+          done
+          echo "--- mock auto-path camera log ---"
+          tail -40 build/mock_sim_auto.log || true
           ls -l build/live
 
       - name: Upload live screenshot

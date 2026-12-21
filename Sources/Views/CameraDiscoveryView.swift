@@ -62,8 +62,10 @@ struct CameraDiscoveryView: View {
                 }
             case .live(let p):
                 NavigationStack {
-                    RtspPlayerView(initialURL: "rtsp://\(p.ip):\(p.port)\(p.path)", username: "admin",
-                                   prefillName: p.templateName, autoStart: true)
+                    let path = RtspTemplates.applyPlaceholders(p.path, username: "admin", password: "")
+                    RtspPlayerView(initialURL: "rtsp://\(p.ip):\(p.port)\(path)", username: "admin",
+                                   prefillName: p.templateName, vendor: p.vendor, model: p.model, source: p.source,
+                                   autoStart: true)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("关闭") { cameraSheet = nil }
@@ -296,22 +298,28 @@ struct CameraDiscoveryView: View {
     }
 
     private func openRTSP(_ d: CameraDevice) {
-        let path = RtspTemplates.path(for: d.vendor, source: d.source)
+        let path = RtspTemplates.path(for: d.vendor, source: d.source, model: d.model)
         cameraSheet = .rtsp(RtspPrefill(
             ip: d.ip,
             port: d.rtspPort ?? 554,
-            templateName: RtspTemplates.name(for: d.vendor, source: d.source),
-            path: path
+            templateName: RtspTemplates.name(for: d.vendor, source: d.source, model: d.model),
+            path: path,
+            vendor: d.vendor,
+            model: d.model,
+            source: d.source
         ))
     }
 
     private func openLive(_ d: CameraDevice) {
-        let path = RtspTemplates.path(for: d.vendor, source: d.source)
+        let path = RtspTemplates.path(for: d.vendor, source: d.source, model: d.model)
         cameraSheet = .live(RtspPrefill(
             ip: d.ip,
             port: d.rtspPort ?? 554,
-            templateName: RtspTemplates.name(for: d.vendor, source: d.source),
-            path: path
+            templateName: RtspTemplates.name(for: d.vendor, source: d.source, model: d.model),
+            path: path,
+            vendor: d.vendor,
+            model: d.model,
+            source: d.source
         ))
     }
 
