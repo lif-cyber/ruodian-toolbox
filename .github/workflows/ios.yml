@@ -1,6 +1,11 @@
 name: build-ipa
 on:
   workflow_dispatch:
+    inputs:
+      plate_ocr_only:
+        description: "只跑 macOS 本机 Vision 车牌 OCR 实测（跳过 iOS 编译）"
+        type: boolean
+        default: false
   push:
     branches: [ main ]
 
@@ -10,6 +15,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !inputs.plate_ocr_only }}
     runs-on: macos-26-intel
     timeout-minutes: 60
     env:
@@ -307,4 +313,34 @@ jobs:
         with:
           name: rtsp-live-screenshot
           path: build/live
+          if-no-files-found: ignore
+  plate-ocr-host:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.plate_ocr_only }}
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick Xcode 26
+        run: |
+          for v in Xcode_26.6.app Xcode_26.5.app Xcode_26.4.app Xcode_26.3.app Xcode_26.2.app Xcode_26.1.app Xcode_26.0.app; do
+            if [ -d "/Applications/$v" ]; then sudo xcode-select -s "/Applications/$v"; break; fi
+          done
+          xcodebuild -version
+
+      - name: Host Vision OCR on bundled synthetic plate (macOS Vision + PlateParser)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/PlateRecognizer.swift tools/plate_ocr_host_test/main.swift -framework Vision -framework AppKit -o build/plateocrhost
+          ./build/plateocrhost Resources/plate_ocr_selftest.png 京A12345
+          ./build/plateocrhost Resources/plate_ocr_selftest.png 京A12345 > build/plate_ocr_host_result.txt
+          cat build/plate_ocr_host_result.txt
+
+      - name: Upload host OCR result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plate-ocr-host-result
+          path: build/plate_ocr_host_result.txt
           if-no-files-found: ignore
