@@ -157,6 +157,7 @@ enum WebEntryFinder {
     /// 根路径打不开时，再试的常见登录页路径（海康 / 通用嵌入式设备等）
     static let loginPaths: [String] = [
         "/doc/page/login.asp",
+        "/kt_login/index.aspx",
         "/index.html",
         "/index.htm",
         "/login.asp",
@@ -223,7 +224,7 @@ enum WebEntryFinder {
         kind == .ok || kind == .authRequired
     }
 
-    static func discover(ip: String, openPorts: [UInt16]) async -> WebDiscovery {
+    static func discover(ip: String, openPorts: [UInt16], preferredPaths: [String] = []) async -> WebDiscovery {
         let bases = baseCandidates(ip: ip, openPorts: openPorts)
         guard !bases.isEmpty else {
             let fallback = URL(string: "http://\(ip)")!
@@ -270,7 +271,9 @@ enum WebEntryFinder {
         // 第二步：根路径返回找不到页面时，再试常见登录路径
         if good.isEmpty,
            let target = ordered.first(where: { $0.kind == .errorPage || $0.kind == .notFound || $0.kind == .empty }) {
-            let pathURLs: [URL] = loginPaths.compactMap { p in
+            var orderedPaths: [String] = []
+            for p in preferredPaths + loginPaths where !orderedPaths.contains(p) { orderedPaths.append(p) }
+            let pathURLs: [URL] = orderedPaths.compactMap { p in
                 guard var comps = URLComponents(url: target.url, resolvingAgainstBaseURL: false) else { return nil }
                 comps.path = p
                 comps.query = nil

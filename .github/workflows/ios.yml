@@ -62,6 +62,13 @@ jobs:
           swiftc -O Sources/Core/WebProbe.swift tools/webprobe_test/main.swift -o build/webprobetest
           ./build/webprobetest | tee build/webprobetest.log
 
+      - name: Plate gate recognizer self-test (vendor fingerprints / default credentials / URL)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/PlateGateDiscovery.swift tools/plategate_test/main.swift -o build/plategatetest
+          ./build/plategatetest | tee build/plategatetest.log
+
       - name: Plate recognizer self-test (plate parser / new energy / OCR confusion)
         run: |
           set -euo pipefail
@@ -208,7 +215,7 @@ jobs:
           run_lim 45 xcrun simctl install "$UDID" "$APP" || true
           mkdir -p build/screenshots
           START_SEC=$SECONDS
-          for screen in plate home myip portcheck lanscan scanhistory scanrecord scancompare camerafind rtsptest dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
+          for screen in plate plategate home myip portcheck lanscan scanhistory scanrecord scancompare camerafind rtsptest dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
             if [ $((SECONDS - START_SEC)) -gt 330 ]; then echo "SCREENSHOT_TIME_BUDGET_EXCEEDED before ${screen}"; break; fi
             if [ "$screen" = "home" ]; then
               run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" || true
@@ -242,6 +249,67 @@ jobs:
         with:
           name: screenshots
           path: build/screenshots
+          if-no-files-found: ignore
+
+      # 用本地 mock 车牌相机后台验证「扫描识别 → 打开后台 → 自动填表/自动 Basic 认证登录默认账号」
+      - name: Simulator plate gate scan and auto-login smoke test (mock Zhenshi form + Keytop Basic)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          run_lim() { local secs="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$secs" "$@"; }
+          UDID="$(run_lim 30 bash -c 'xcrun simctl list devices available | grep -E "^\s+iPhone" | grep -oE "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}" | tail -1' || true)"
+          if [ -z "$UDID" ]; then echo "no simulator"; exit 0; fi
+          run_lim 45 xcrun simctl boot "$UDID" || true
+          run_lim 150 xcrun simctl bootstatus "$UDID" -b || true
+          APP="build/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app"
+          test -d "$APP"
+          run_lim 45 xcrun simctl install "$UDID" "$APP" || true
+          # 表单登录 mock：正确账号是 admin / 123456（第一个默认账号 admin/admin 会失败并触发自动换下一个）
+          python3 -u tools/plategate_mock/mock_plate_server.py --port 18090 --user admin --pass 123456 > build/mock_plate_form.log 2>&1 &
+          MPF=$!
+          # HTTP Basic mock：正确账号 admin / admin（科拓默认列表第一个 admin/123123 会失败再换下一个）
+          python3 -u tools/plategate_mock/mock_plate_server.py --port 18091 --basic --user admin --pass admin > build/mock_plate_basic.log 2>&1 &
+          MPB=$!
+          trap "kill $MPF $MPB 2>/dev/null || true" EXIT
+          sleep 1
+          mkdir -p build/plategate
+          echo "=== 1) scan localhost:18090 and recognize vendor ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen plategate -pgstart 127.0.0.1 -pgend 127.0.0.1 -pgports 18090 || true
+          for i in 1 2 3; do
+            sleep 3
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/plategate/scan-$i.png" >/dev/null 2>&1 || true
+            echo "PLATEGATE SCAN SHOT $i bytes=$(stat -f%z "build/plategate/scan-$i.png" 2>/dev/null || echo 0)"
+          done
+          echo "=== 2) open backend and auto-fill form default credentials ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen plategateweb -pgurl "http://127.0.0.1:18090/" -pgvendor vz || true
+          for i in 1 2 3 4 5; do
+            sleep 4
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/plategate/form-login-$i.png" >/dev/null 2>&1 || true
+            echo "PLATEGATE FORM SHOT $i bytes=$(stat -f%z "build/plategate/form-login-$i.png" 2>/dev/null || echo 0)"
+          done
+          echo "--- mock form server log ---"
+          cat build/mock_plate_form.log || true
+          echo "=== 3) open backend and auto-answer HTTP Basic challenge ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen plategateweb -pgurl "http://127.0.0.1:18091/" -pgvendor keytop || true
+          for i in 1 2 3; do
+            sleep 4
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/plategate/basic-login-$i.png" >/dev/null 2>&1 || true
+            echo "PLATEGATE BASIC SHOT $i bytes=$(stat -f%z "build/plategate/basic-login-$i.png" 2>/dev/null || echo 0)"
+          done
+          echo "--- mock basic server log ---"
+          cat build/mock_plate_basic.log || true
+          if grep -q "LOGIN_SUCCESS user=admin pass=123456" build/mock_plate_form.log; then echo "FORM_AUTO_LOGIN_VERIFIED"; else echo "FORM_AUTO_LOGIN_NOT_OBSERVED"; fi
+          if grep -q "BASIC_SUCCESS user=admin pass=admin" build/mock_plate_basic.log; then echo "BASIC_AUTO_LOGIN_VERIFIED"; else echo "BASIC_AUTO_LOGIN_NOT_OBSERVED"; fi
+          run_lim 15 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          ls -l build/plategate
+
+      - name: Upload plate gate smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plategate-screenshot
+          path: build/plategate
           if-no-files-found: ignore
 
       # 用本地模拟摄像头（真实 H.264 / H.265 测试图 + Digest 认证）在模拟器里验证 RTSP 实时画面解码显示

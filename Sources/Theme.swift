@@ -6,6 +6,7 @@ enum AppTheme {
     static let orange = Color(red: 0.96, green: 0.55, blue: 0.16)
     static let purple = Color(red: 0.52, green: 0.38, blue: 0.90)
     static let red = Color(red: 0.93, green: 0.28, blue: 0.25)
+    static let green = Color(red: 0.18, green: 0.66, blue: 0.38)
     static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let pageBG = Color(uiColor: .systemGroupedBackground)
 }

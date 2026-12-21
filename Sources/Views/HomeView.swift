@@ -60,6 +60,17 @@ struct DebugLaunchView: View {
             NavigationStack { RtspTesterView() }
         case "plate":
             NavigationStack { PlateRecognizerView() }
+        case "plategate":
+            NavigationStack { PlateGateScanView() }
+        case "plategateweb":
+            let rawURL = debugLaunchArg("-pgurl") ?? "http://127.0.0.1:18080/"
+            let comps = URLComponents(string: rawURL)
+            let h = comps?.host ?? "127.0.0.1"
+            let rawPort = comps?.port ?? (comps?.scheme == "https" ? 443 : 80)
+            let p = UInt16(clamping: rawPort)
+            let vendorKey = debugLaunchArg("-pgvendor") ?? "vz"
+            let path = comps?.path
+            DeviceWebView(host: h, ports: [p], vendor: PlateGateVendors.displayName(for: vendorKey), model: nil, source: "车牌道闸扫描", plateVendorKey: vendorKey, autoTryDefaults: true, preferredPath: (path == "/" || path == "") ? nil : path)
         case "rtsplive":
             let url = debugLaunchArg("-rtspurl") ?? "rtsp://192.168.1.64:554/Streaming/Channels/101"
             NavigationStack {
@@ -129,7 +140,7 @@ struct RootTabView: View {
 }
 
 enum ToolRoute: Hashable {
-    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, plate, dns, httpCheck, availability, rdap
+    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, plate, plateGate, dns, httpCheck, availability, rdap
     case subnet, vlsm, rangeCIDR, ipConvert, mac, storage, poe, codec, wifiQR
 }
 
@@ -164,7 +175,8 @@ enum ToolCatalog {
             ToolItem(route: .rdap, title: "Whois 查询", subtitle: "域名 / IP 注册信息（RDAP）", icon: "doc.text.fill", color: AppTheme.purple, keywords: "whois rdap 域名 注册")
         ]),
         ToolGroup(title: "车牌与停车", items: [
-            ToolItem(route: .plate, title: "车牌识别", subtitle: "拍照/相册识车牌，校验类型、存记录", icon: "car.fill", color: AppTheme.orange, keywords: "车牌 车牌识别 蓝牌 黄牌 绿牌 新能源 停车 道闸 车辆 ocr 拍照 相册 校验 记录")
+            ToolItem(route: .plate, title: "车牌识别", subtitle: "拍照/相册识车牌，校验类型、存记录", icon: "car.fill", color: AppTheme.orange, keywords: "车牌 车牌识别 蓝牌 黄牌 绿牌 新能源 停车 道闸 车辆 ocr 拍照 相册 校验 记录"),
+            ToolItem(route: .plateGate, title: "车牌道闸识别", subtitle: "扫局域网车牌相机/道闸，认厂家试默认账号", icon: "car.2.fill", color: AppTheme.red, keywords: "车牌 道闸 停车 车牌识别 一体机 相机 车牌相机 臻识 华夏 华夏智信 芊熠 信路通 中控 中控智慧 海康 大华 科拓 捷顺 默认账号 默认密码 扫描 后台 登录 局域网 停车管理")
         ]),
         ToolGroup(title: "计算工具", items: [
             ToolItem(route: .subnet, title: "子网计算器", subtitle: "IPv4 / IPv6 网段、掩码、主机数", icon: "number.circle.fill", color: AppTheme.accent, keywords: "子网 掩码 cidr ipv4 ipv6 计算"),
@@ -284,6 +296,7 @@ struct HomeView: View {
         case .rtspTest: RtspTesterView()
         case .rtspLive: RtspPlayerView(initialURL: "rtsp://192.168.1.64:554/Streaming/Channels/101", username: "admin", autoStart: false)
         case .plate: PlateRecognizerView()
+        case .plateGate: PlateGateScanView()
         case .dns: DNSView()
         case .httpCheck: HTTPCheckView()
         case .availability: AvailabilityView()

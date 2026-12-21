@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import UIKit
 import WebKit
@@ -25,6 +26,9 @@ struct DeviceWebRequest: Identifiable {
     var vendor: String? = nil
     var model: String? = nil
     var source: String = ""
+    var plateVendorKey: String? = nil
+    var autoTryDefaults: Bool = false
+    var preferredPath: String? = nil
 }
 
 /// 处理 WKWebView 的 HTTP Basic / Digest 认证挑战，交给 SwiftUI 弹窗输入账号密码
@@ -62,10 +66,153 @@ final class WebAuthBox: ObservableObject {
     }
 }
 
+/// 自动尝试公开出厂默认账号：同时处理 HTTP Basic/Digest 认证弹窗和普通网页登录表单。
+/// 最多尝试 3 个候选、总时长约 38 秒；不保存密码，只用于当前这次打开后台的会话。
+final class WebAutoLoginBox: ObservableObject {
+    @Published private(set) var statusText: String? = nil
+    @Published private(set) var matched: PlateGateCredential? = nil
+    @Published private(set) var failureMessage: String? = nil
+
+    let vendorName: String
+    let candidates: [PlateGateCredential]
+    private var active = false
+    private var startedAt: Date? = nil
+    private var challengeIndex = 0
+    private var formIndex = 0
+    private var formInFlight = false
+    private(set) var currentFormCandidate: PlateGateCredential? = nil
+    private var lastChallengeCredential: PlateGateCredential? = nil
+    private var lastFormCredential: PlateGateCredential? = nil
+    private let budget: TimeInterval = 38
+
+    init(credentials: [PlateGateCredential], vendorName: String) {
+        self.candidates = Array(credentials.prefix(PlateGateVendors.maxCredentialAttempts))
+        self.vendorName = vendorName.isEmpty ? "设备" : vendorName
+    }
+
+    var hasCandidates: Bool { !candidates.isEmpty }
+
+    func beginIfNeeded() {
+        guard !candidates.isEmpty, matched == nil, startedAt == nil else { return }
+        startedAt = Date()
+        active = true
+        statusText = "准备自动尝试 \(vendorName) 公开默认账号（共 \(candidates.count) 个）…"
+    }
+
+    private func withinBudget() -> Bool {
+        guard let s = startedAt else { return true }
+        return Date().timeIntervalSince(s) < budget
+    }
+
+    private func finishSuccess(_ c: PlateGateCredential) {
+        matched = c
+        failureMessage = nil
+        statusText = nil
+        active = false
+        formInFlight = false
+        currentFormCandidate = nil
+    }
+
+    private func finishFailure(_ message: String) {
+        failureMessage = message
+        statusText = nil
+        active = false
+        formInFlight = false
+        currentFormCandidate = nil
+    }
+
+    // MARK: HTTP Basic / Digest 认证挑战
+
+    func nextChallengeCredential() -> PlateGateCredential? {
+        beginIfNeeded()
+        guard active, withinBudget(), challengeIndex < candidates.count else { return nil }
+        let c = candidates[challengeIndex]
+        challengeIndex += 1
+        lastChallengeCredential = c
+        statusText = "需要登录，正在自动尝试 \(vendorName) 默认账号（\(challengeIndex)/\(candidates.count)）：\(c.display)"
+        return c
+    }
+
+    func markChallengeSuccessIfPending() {
+        guard active, matched == nil, let c = lastChallengeCredential else { return }
+        finishSuccess(c)
+    }
+
+    func challengeExhausted() {
+        guard active, matched == nil, challengeIndex >= candidates.count else { return }
+        let last = lastChallengeCredential?.display ?? "-"
+        finishFailure("已自动尝试 \(candidates.count) 个 \(vendorName) 公开默认账号仍无法登录（最后一次：\(last)）。请手动输入账号密码，或检查设备是否改过密码/被锁定。")
+    }
+
+    // MARK: 网页登录表单
+
+    func nextFormCandidate() -> PlateGateCredential? {
+        beginIfNeeded()
+        guard active, matched == nil, !formInFlight, withinBudget(), formIndex < candidates.count else { return nil }
+        let c = candidates[formIndex]
+        formIndex += 1
+        formInFlight = true
+        currentFormCandidate = c
+        lastFormCredential = c
+        statusText = "正在自动填写 \(vendorName) 默认账号（\(formIndex)/\(candidates.count)）：\(c.display)…"
+        return c
+    }
+
+    func isCurrentFormAttempt(_ c: PlateGateCredential) -> Bool {
+        formInFlight && currentFormCandidate == c
+    }
+
+    func formAttemptSucceeded(_ c: PlateGateCredential) {
+        guard currentFormCandidate == c else { return }
+        finishSuccess(c)
+    }
+
+    @discardableResult
+    func formAttemptFailed(_ c: PlateGateCredential) -> Bool {
+        guard currentFormCandidate == c else { return false }
+        formInFlight = false
+        currentFormCandidate = nil
+        guard active, matched == nil else { return false }
+        if !withinBudget() || formIndex >= candidates.count {
+            let last = lastFormCredential?.display ?? c.display
+            finishFailure("已自动尝试 \(candidates.count) 个 \(vendorName) 公开默认账号仍未登录成功（最后一次：\(last)）。请手动输入账号密码，或检查设备是否改过密码/被锁定。")
+            return false
+        }
+        statusText = "默认账号 \(c.display) 未登录成功，尝试下一个…"
+        return true
+    }
+
+    func abortForCaptcha() {
+        guard active, matched == nil else { return }
+        finishFailure("登录页需要验证码，已停止自动尝试，请手动输入账号密码和验证码。")
+    }
+
+    func abortForLock() {
+        guard active, matched == nil else { return }
+        finishFailure("页面提示账号已锁定或尝试次数过多，已停止自动尝试。请等待解锁或联系管理员，不要继续重试。")
+    }
+
+    func abortUnknownForm() {
+        guard active, matched == nil else { return }
+        finishFailure("登录页结构未识别（找不到用户名/密码输入框），请手动登录。公开默认账号：\(candidates.map { $0.display }.joined(separator: "、"))")
+    }
+
+    func pauseIfNothingTried() {
+        guard active, matched == nil, formIndex == 0, challengeIndex == 0, !formInFlight else { return }
+        active = false
+        statusText = nil
+    }
+
+    func dismissFailure() {
+        failureMessage = nil
+    }
+}
+
 struct WebViewRepresentable: UIViewRepresentable {
     let url: URL
     let box: WebBox
     let authBox: WebAuthBox
+    let autoLogin: WebAutoLoginBox?
     let onLoading: (Bool) -> Void
     let onError: (String?) -> Void
     let onNav: (Bool, Bool) -> Void
@@ -119,15 +266,26 @@ struct WebViewRepresentable: UIViewRepresentable {
             parent.onLoading(false)
             parent.onError(nil)
             parent.onNav(webView.canGoBack, webView.canGoForward)
+            parent.autoLogin?.markChallengeSuccessIfPending()
             inspect(webView)
             // 有些后台（Vue/React 单页）在 didFinish 之后才渲染出内容，补查两次
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak webView] in
+                guard let self = self, let webView = webView else { return }
+                self.attemptFormAutoLogin(webView, delay: 0)
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, weak webView] in
                 guard let self = self, let webView = webView else { return }
                 self.inspect(webView)
+                self.attemptFormAutoLogin(webView, delay: 0)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self, weak webView] in
                 guard let self = self, let webView = webView else { return }
                 self.inspect(webView)
+                self.attemptFormAutoLogin(webView, delay: 0)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { [weak self] in
+                guard let self = self else { return }
+                self.parent.autoLogin?.pauseIfNothingTried()
             }
         }
 
@@ -139,6 +297,217 @@ struct WebViewRepresentable: UIViewRepresentable {
                 let title = parts.first.map(String.init) ?? ""
                 let text = parts.count > 1 ? String(parts[1]) : ""
                 self.parent.onInspect(title, text)
+            }
+        }
+
+        // MARK: - 表单自动填充默认账号
+
+        private static let formInfoJS = """
+        (function(){
+          function vis(el){
+            if(!el) return false;
+            var r = el.getBoundingClientRect();
+            if(r.width <= 2 || r.height <= 2) return false;
+            var s = window.getComputedStyle(el);
+            if(!s) return true;
+            return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity || '1') > 0;
+          }
+          function isUser(i){
+            if(!vis(i)) return false;
+            var t = (i.getAttribute('type') || 'text').toLowerCase();
+            if(!(t === 'text' || t === 'email' || t === 'tel' || t === 'number' || t === '')) return false;
+            var hint = ((i.placeholder || '') + ' ' + (i.name || '') + ' ' + (i.id || '') + ' ' + (i.getAttribute('autocomplete') || '')).toLowerCase();
+            return !/验证码|captcha|verify|checkcode/.test(hint);
+          }
+          var pws = Array.prototype.slice.call(document.querySelectorAll('input[type=password]')).filter(vis);
+          if(pws.length === 0) return JSON.stringify({hasPw:false, hasUser:false, captcha:false});
+          var pw = pws[0];
+          var scope = pw.form || document;
+          var users = Array.prototype.slice.call(scope.querySelectorAll('input')).filter(function(i){ return i !== pw && isUser(i); });
+          if(users.length === 0){
+            users = Array.prototype.slice.call(document.querySelectorAll('input')).filter(function(i){ return i !== pw && isUser(i); });
+          }
+          var captcha = Array.prototype.slice.call(document.querySelectorAll('input')).some(function(i){
+            if(!vis(i)) return false;
+            var hint = ((i.placeholder || '') + ' ' + (i.name || '') + ' ' + (i.id || '')).toLowerCase();
+            return /验证码|captcha|verifycode|checkcode/.test(hint);
+          });
+          return JSON.stringify({hasPw:true, hasUser: users.length > 0, captcha: captcha});
+        })()
+        """
+
+        private static let loginStateJS = """
+        (function(){
+          function vis(el){
+            if(!el) return false;
+            var r = el.getBoundingClientRect();
+            if(r.width <= 2 || r.height <= 2) return false;
+            var s = window.getComputedStyle(el);
+            if(!s) return true;
+            return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity || '1') > 0;
+          }
+          var pws = Array.prototype.slice.call(document.querySelectorAll('input[type=password]')).filter(vis);
+          var txt = ((document.body && document.body.innerText) || '').slice(0, 3000);
+          var err = /(密码错误|用户名或密码错误|账号或密码错误|用户名或密码不正确|登录失败|登录超时|密码不正确|账号不存在|invalid password|incorrect password|wrong password|login failed|authentication failed)/i.test(txt);
+          var lock = /(账号.{0,6}(锁定|冻结)|账户.{0,6}(锁定|冻结)|已锁定|禁止登录|尝试次数过多|locked out|too many attempts)/i.test(txt);
+          return JSON.stringify({hasPw: pws.length > 0, err: err, lock: lock, url: location.href || ''});
+        })()
+        """
+
+        private static func fillLoginJS(_ c: PlateGateCredential) -> String {
+            let payload: [String: String] = ["u": c.username, "p": c.password]
+            let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+            let json = String(data: data, encoding: .utf8) ?? "{}"
+            return """
+            (function(c){
+              function vis(el){
+                if(!el) return false;
+                var r = el.getBoundingClientRect();
+                if(r.width <= 2 || r.height <= 2) return false;
+                var s = window.getComputedStyle(el);
+                if(!s) return true;
+                return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity || '1') > 0;
+              }
+              function setv(el, val){
+                try {
+                  var proto = (el.tagName === 'TEXTAREA') ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                  var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                  if(desc && desc.set){ desc.set.call(el, val); } else { el.value = val; }
+                } catch(e) { el.value = val; }
+                el.dispatchEvent(new Event('input', {bubbles:true}));
+                el.dispatchEvent(new Event('change', {bubbles:true}));
+                el.dispatchEvent(new Event('blur', {bubbles:true}));
+              }
+              var pws = Array.prototype.slice.call(document.querySelectorAll('input[type=password]')).filter(vis);
+              if(pws.length === 0) return 'nopw';
+              var pw = pws[0];
+              var scope = pw.form || document;
+              function isUser(i){
+                if(i === pw || !vis(i)) return false;
+                var t = (i.getAttribute('type') || 'text').toLowerCase();
+                if(!(t === 'text' || t === 'email' || t === 'tel' || t === 'number' || t === '')) return false;
+                var hint = ((i.placeholder || '') + ' ' + (i.name || '') + ' ' + (i.id || '')).toLowerCase();
+                return !/验证码|captcha|verify|checkcode/.test(hint);
+              }
+              var users = Array.prototype.slice.call(scope.querySelectorAll('input')).filter(isUser);
+              if(users.length === 0){
+                users = Array.prototype.slice.call(document.querySelectorAll('input')).filter(isUser);
+              }
+              if(users.length === 0) return 'nouser';
+              var user = users[0];
+              try { user.focus(); } catch(e) {}
+              setv(user, c.u);
+              try { pw.focus(); } catch(e) {}
+              setv(pw, c.p);
+              var btn = null;
+              try { btn = scope.querySelector ? scope.querySelector('button[type=submit], input[type=submit]') : null; } catch(e) {}
+              if(!btn){
+                var root = (scope === document) ? document : scope;
+                var cands = Array.prototype.slice.call(root.querySelectorAll('button, input[type=button], input[type=submit], a, div, span')).filter(vis);
+                btn = cands.find(function(el){
+                  var text = ((el.innerText || el.value || '') + '').replace(/\\s+/g, '').trim();
+                  return /^(登录|登陆|登入|login|signin|进入系统|立即登录|确认登录)$/i.test(text);
+                });
+              }
+              if(btn){
+                try { btn.focus(); } catch(e) {}
+                btn.click();
+                return 'clicked';
+              }
+              if(pw.form && pw.form.requestSubmit){
+                try { pw.form.requestSubmit(); return 'form'; } catch(e) {}
+              }
+              if(pw.form){
+                try { pw.form.submit(); return 'submit'; } catch(e) {}
+              }
+              try {
+                pw.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true}));
+              } catch(e) {}
+              return 'enter';
+            })(\(json))
+            """
+        }
+
+        private func attemptFormAutoLogin(_ webView: WKWebView, delay: TimeInterval) {
+            guard let box = parent.autoLogin, box.hasCandidates else { return }
+            guard box.matched == nil, box.failureMessage == nil else { return }
+            let work = DispatchWorkItem { [weak self, weak webView] in
+                guard let self = self, let webView = webView, let box = self.parent.autoLogin else { return }
+                guard box.matched == nil, box.failureMessage == nil else { return }
+                webView.evaluateJavaScript(Self.formInfoJS) { [weak self, weak webView] res, err in
+                    guard let self = self, let webView = webView, let box = self.parent.autoLogin else { return }
+                    guard box.matched == nil, box.failureMessage == nil else { return }
+                    guard err == nil, let json = res as? String, let data = json.data(using: .utf8),
+                          let parsed = try? JSONSerialization.jsonObject(with: data),
+                          let obj = parsed as? [String: Any] else { return }
+                    let hasPw = (obj["hasPw"] as? Bool) ?? false
+                    let hasUser = (obj["hasUser"] as? Bool) ?? false
+                    let captcha = (obj["captcha"] as? Bool) ?? false
+                    guard hasPw else { return }
+                    if captcha {
+                        box.abortForCaptcha()
+                        return
+                    }
+                    guard hasUser else {
+                        box.abortUnknownForm()
+                        return
+                    }
+                    guard let cand = box.nextFormCandidate() else { return }
+                    webView.evaluateJavaScript(Self.fillLoginJS(cand)) { [weak self, weak webView] _, _ in
+                        guard let self = self, let webView = webView else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self, weak webView] in
+                            guard let self = self, let webView = webView else { return }
+                            self.verifyFormLogin(webView: webView, candidate: cand, retriesLeft: 1)
+                        }
+                    }
+                }
+            }
+            if delay > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            } else {
+                work.perform()
+            }
+        }
+
+        private func verifyFormLogin(webView: WKWebView, candidate: PlateGateCredential, retriesLeft: Int) {
+            guard let box = parent.autoLogin, box.isCurrentFormAttempt(candidate) else { return }
+            webView.evaluateJavaScript(Self.loginStateJS) { [weak self, weak webView] res, err in
+                guard let self = self, let webView = webView, let box = self.parent.autoLogin else { return }
+                guard box.isCurrentFormAttempt(candidate) else { return }
+                guard err == nil, let json = res as? String, let data = json.data(using: .utf8),
+                      let parsed = try? JSONSerialization.jsonObject(with: data),
+                      let obj = parsed as? [String: Any] else {
+                    if retriesLeft > 0 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, weak webView] in
+                            guard let self = self, let webView = webView else { return }
+                            self.verifyFormLogin(webView: webView, candidate: candidate, retriesLeft: retriesLeft - 1)
+                        }
+                    } else if box.formAttemptFailed(candidate) {
+                        self.attemptFormAutoLogin(webView, delay: 0.5)
+                    }
+                    return
+                }
+                let hasPw = (obj["hasPw"] as? Bool) ?? false
+                let errFlag = (obj["err"] as? Bool) ?? false
+                let lock = (obj["lock"] as? Bool) ?? false
+                if lock {
+                    box.abortForLock()
+                    return
+                }
+                if !hasPw && !errFlag {
+                    box.formAttemptSucceeded(candidate)
+                    return
+                }
+                if !errFlag && retriesLeft > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, weak webView] in
+                        guard let self = self, let webView = webView else { return }
+                        self.verifyFormLogin(webView: webView, candidate: candidate, retriesLeft: retriesLeft - 1)
+                    }
+                    return
+                }
+                if box.formAttemptFailed(candidate) {
+                    self.attemptFormAutoLogin(webView, delay: 0.5)
+                }
             }
         }
 
@@ -171,6 +540,16 @@ struct WebViewRepresentable: UIViewRepresentable {
                 if challenge.previousFailureCount == 0, let cached = parent.authBox.cache[key] {
                     completionHandler(.useCredential, cached)
                     return
+                }
+                if let auto = parent.autoLogin, auto.hasCandidates {
+                    if let cand = auto.nextChallengeCredential() {
+                        let cred = URLCredential(user: cand.username, password: cand.password, persistence: .forSession)
+                        parent.authBox.cache[key] = cred
+                        completionHandler(.useCredential, cred)
+                        return
+                    } else {
+                        auto.challengeExhausted()
+                    }
                 }
                 let authBox = parent.authBox
                 let hostText = (space.port == 80 || space.port == 443) ? space.host : "\(space.host):\(space.port)"
@@ -226,18 +605,51 @@ struct DeviceWebView: View {
     let vendor: String?
     let model: String?
     let source: String
+    let plateVendorKey: String?
+    let autoTryDefaults: Bool
+    let preferredPaths: [String]
 
-    init(host: String, ports: [UInt16], vendor: String? = nil, model: String? = nil, source: String = "") {
+    init(host: String, ports: [UInt16], vendor: String? = nil, model: String? = nil, source: String = "",
+         plateVendorKey: String? = nil, autoTryDefaults: Bool = false, preferredPath: String? = nil) {
         self.host = host
         self.ports = ports
         self.vendor = vendor
         self.model = model
         self.source = source
+        self.plateVendorKey = plateVendorKey
+        self.autoTryDefaults = autoTryDefaults
+
+        var paths: [String] = []
+        if let raw = preferredPath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let p = raw.hasPrefix("/") ? raw : "/" + raw
+            paths.append(p)
+        }
+        if let key = plateVendorKey, let prof = PlateGateVendors.profile(for: key) {
+            for p in prof.loginPaths where !paths.contains(p) { paths.append(p) }
+        }
+        self.preferredPaths = paths
+
+        let creds: [PlateGateCredential]
+        if autoTryDefaults {
+            creds = PlateGateVendors.credentials(for: plateVendorKey ?? PlateGateVendors.genericKey)
+        } else {
+            creds = []
+        }
+        let vendorLabel: String
+        if let v = vendor, !v.isEmpty {
+            vendorLabel = v
+        } else if let key = plateVendorKey {
+            vendorLabel = PlateGateVendors.displayName(for: key)
+        } else {
+            vendorLabel = "设备"
+        }
+        _autoLogin = StateObject(wrappedValue: WebAutoLoginBox(credentials: creds, vendorName: vendorLabel))
     }
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var box = WebBox()
     @StateObject private var authBox = WebAuthBox()
+    @StateObject private var autoLogin: WebAutoLoginBox
 
     @State private var phase: Phase = .discovering
     @State private var discovery: WebDiscovery? = nil
@@ -280,6 +692,7 @@ struct DeviceWebView: View {
                                 url: url,
                                 box: box,
                                 authBox: authBox,
+                                autoLogin: autoLogin,
                                 onLoading: { isLoading = $0 },
                                 onError: { msg in
                                     errorMessage = msg
@@ -305,6 +718,8 @@ struct DeviceWebView: View {
                                 diagnosticOverlay
                             } else if shouldShowPluginBanner {
                                 pluginBanner
+                            } else if shouldShowAutoLoginBanner {
+                                autoLoginBannerOverlay
                             }
                         }
                     }
@@ -374,6 +789,12 @@ struct DeviceWebView: View {
         .onChange(of: authBox.prompt?.id) { _ in
             authPass = ""
         }
+        .onChange(of: autoLogin.matched) { m in
+            if let m = m {
+                authUser = m.username
+                authPass = m.password
+            }
+        }
         .alert("需要登录", isPresented: authAlertBinding) {
             TextField("用户名", text: $authUser)
                 .textInputAutocapitalization(.never)
@@ -400,6 +821,92 @@ struct DeviceWebView: View {
                         }
                     }
             }
+        }
+    }
+
+    // MARK: - 自动尝试默认账号提示条
+
+    private var shouldShowAutoLoginBanner: Bool {
+        phase == .browsing && errorMessage == nil && (autoLogin.matched != nil || autoLogin.failureMessage != nil || autoLogin.statusText != nil)
+    }
+
+    private var autoLoginBannerOverlay: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                bannerIcon
+                    .font(.subheadline)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    if let m = autoLogin.matched {
+                        Text("已自动匹配默认账号：\(m.display)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.green)
+                        Text("已用 \(autoLogin.vendorName) 的公开出厂默认账号登录，成功后请尽快到后台修改密码。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let f = autoLogin.failureMessage {
+                        Text("自动登录未完成")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.orange)
+                        Text(f)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let s = autoLogin.statusText {
+                        HStack(alignment: .center, spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(s)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if autoLogin.matched == nil && autoLogin.failureMessage != nil {
+                    Button {
+                        autoLogin.dismissFailure()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(bannerTint.opacity(0.4), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var bannerTint: Color {
+        if autoLogin.matched != nil { return AppTheme.green }
+        if autoLogin.failureMessage != nil { return AppTheme.orange }
+        return AppTheme.accent
+    }
+
+    @ViewBuilder
+    private var bannerIcon: some View {
+        if autoLogin.matched != nil {
+            Image(systemName: "checkmark.shield.fill")
+                .foregroundStyle(AppTheme.green)
+        } else if autoLogin.failureMessage != nil {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(AppTheme.orange)
+        } else {
+            Image(systemName: "key.fill")
+                .foregroundStyle(AppTheme.accent)
         }
     }
 
@@ -610,7 +1117,8 @@ struct DeviceWebView: View {
     @MainActor
     private func startDiscovery() async {
         guard phase == .discovering else { return }
-        let result = await WebEntryFinder.discover(ip: host, openPorts: ports)
+        autoLogin.beginIfNeeded()
+        let result = await WebEntryFinder.discover(ip: host, openPorts: ports, preferredPaths: preferredPaths)
         guard !Task.isCancelled else { return }
         discovery = result
         urls = result.rankedURLs

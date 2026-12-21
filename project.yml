@@ -32,8 +32,8 @@ targets:
         PRODUCT_NAME: RuoDianToolbox
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACCATALYST: NO
-        MARKETING_VERSION: "1.7.1"
-        CURRENT_PROJECT_VERSION: "11"
+        MARKETING_VERSION: "1.8.0"
+        CURRENT_PROJECT_VERSION: "12"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Resources/Info.plist
@@ -47,7 +47,7 @@ targets:
           - UIInterfaceOrientationPortrait
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
-        NSLocalNetworkUsageDescription: "用于扫描局域网设备、检测端口、网络连通性以及拉取摄像头 RTSP 实时画面"
+        NSLocalNetworkUsageDescription: "用于扫描局域网设备、检测端口、网络连通性、识别车牌道闸设备以及拉取摄像头 RTSP 实时画面"
         NSPhotoLibraryAddUsageDescription: "用于把生成的 WiFi 二维码保存到相册"
         NSPhotoLibraryUsageDescription: "用于从相册选择车牌照片，并在本机离线识别车牌"
         NSCameraUsageDescription: "用于拍摄车牌照片，并在本机离线识别车牌"
