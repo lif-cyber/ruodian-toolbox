@@ -4,3 +4,4 @@ out/
 *.xcarchive
 *.ipa
 DerivedData/
+__pycache__/
