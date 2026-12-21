@@ -190,7 +190,7 @@ jobs:
           if-no-files-found: ignore
 
       # 用本地模拟摄像头（真实 H.264 / H.265 测试图 + Digest 认证）在模拟器里验证 RTSP 实时画面解码显示
-      - name: Simulator RTSP live playback smoke test (mock camera H.264 + H.265 + auto path fallback)
+      - name: Simulator RTSP live playback smoke test (mock camera H.264 + H.265 + auto path fallback + default credential fallback)
         continue-on-error: true
         timeout-minutes: 12
         run: |
@@ -209,7 +209,9 @@ jobs:
           MPID2=$!
           python3 tools/rtsp_mock/mock_rtsp_server.py --port 18559 --auth digest --user admin --password admin123 --path /stream1 > build/mock_sim_auto.log 2>&1 &
           MPID3=$!
-          trap "kill $MPID $MPID2 $MPID3 2>/dev/null || true" EXIT
+          python3 tools/rtsp_mock/mock_rtsp_server.py --port 18560 --auth digest --user admin --password 12345 --path /stream1 > build/mock_sim_default.log 2>&1 &
+          MPID4=$!
+          trap "kill $MPID $MPID2 $MPID3 $MPID4 2>/dev/null || true" EXIT
           sleep 1
           mkdir -p build/live
           echo "=== H.264 live ==="
@@ -239,6 +241,15 @@ jobs:
           done
           echo "--- mock auto-path camera log ---"
           tail -40 build/mock_sim_auto.log || true
+          echo "=== default credential fallback (wrong pass, brand Hikvision -> auto admin/12345) ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen rtsplive -rtspurl "rtsp://127.0.0.1:18560/stream1" -rtspuser admin -rtsppass wrongpass -rtspvendor Hikvision -rtspsource SADP || true
+          for i in 1 2 3 4 5 6; do
+            sleep 3
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/live/rtsp-default-$i.png" >/dev/null 2>&1 || true
+            echo "DEFAULT CRED SHOT $i bytes=$(stat -f%z "build/live/rtsp-default-$i.png" 2>/dev/null || echo 0)"
+          done
+          echo "--- mock default-credential camera log ---"
+          tail -60 build/mock_sim_default.log || true
           ls -l build/live
 
       - name: Upload live screenshot

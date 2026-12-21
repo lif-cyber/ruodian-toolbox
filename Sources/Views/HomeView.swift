@@ -65,6 +65,9 @@ struct DebugLaunchView: View {
                                username: debugLaunchArg("-rtspuser") ?? (debugLaunchArg("-rtspurl") != nil ? "admin" : ""),
                                password: debugLaunchArg("-rtsppass") ?? "",
                                prefillName: debugLaunchArg("-rtspurl") != nil ? "模拟摄像头测试流" : nil,
+                               vendor: debugLaunchArg("-rtspvendor"),
+                               model: debugLaunchArg("-rtspmodel"),
+                               source: debugLaunchArg("-rtspsource") ?? "",
                                autoStart: debugLaunchArg("-rtspurl") != nil)
             }
         case "dns":

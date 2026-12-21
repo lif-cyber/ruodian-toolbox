@@ -337,6 +337,25 @@ let xmCandidates = RtspTemplates.autoCandidates(currentURL: "rtsp://192.168.1.60
 check(xmCandidates.contains("rtsp://192.168.1.60:554/user=admin&password=abc%26123&channel=1&stream=0.sdp?real_stream"), "XM candidate gets encoded credentials")
 check(xmCandidates.contains("rtsp://192.168.1.60:554/user=admin&password=abc%26123&channel=1&stream=1.sdp?real_stream"), "XM sub candidate gets encoded credentials")
 
+section("default credentials by brand")
+check(RtspTemplates.defaultCredentials(vendor: "Hikvision", source: "SADP").first == RtspDefaultCredential(username: "admin", password: "12345"), "Hikvision first default admin/12345")
+check(RtspTemplates.defaultCredentials(vendor: "Dahua", source: "DHDiscover").first == RtspDefaultCredential(username: "admin", password: "admin"), "Dahua first default admin/admin")
+check(RtspTemplates.defaultCredentials(vendor: "MERCURY", source: "ONVIF", model: "MIPC3286W-4").contains(RtspDefaultCredential(username: "admin", password: "admin")), "Mercury includes admin/admin")
+check(RtspTemplates.defaultCredentials(vendor: "Uniview", source: "ONVIF").first == RtspDefaultCredential(username: "admin", password: "123456"), "Uniview default admin/123456")
+check(RtspTemplates.defaultCredentials(vendor: "Tiandy", source: "ONVIF").first == RtspDefaultCredential(username: "admin", password: "111111"), "Tiandy default admin/111111")
+check(RtspTemplates.defaultCredentials(vendor: "Jooan", source: "ONVIF").contains(RtspDefaultCredential(username: "admin", password: "")), "XM/Jooan includes admin + empty password")
+check(RtspTemplates.defaultCredentials(vendor: "EZVIZ", source: "ONVIF").isEmpty, "EZVIZ has no fixed default password")
+check(RtspTemplates.defaultCredentials(vendor: "Imou", source: "ONVIF").isEmpty, "Imou has no fixed default password")
+check(RtspTemplates.defaultCredentials(vendor: nil, source: "ONVIF").count <= RtspTemplates.maxDefaultCredentialAttempts, "generic default candidates capped")
+check(RtspTemplates.groups.allSatisfy { g in
+    RtspTemplates.defaultCredentials(vendor: g.id, source: "x").count <= RtspTemplates.maxDefaultCredentialAttempts
+}, "all brand default candidates <= max attempts")
+check(RtspTemplates.groups.allSatisfy { g in
+    !RtspTemplates.credentialHint(for: g.id, source: "x").isEmpty
+}, "every brand has a credential hint")
+let xmCleared = RtspTemplates.patchCredentialsInURL("rtsp://192.168.1.60:554/user=admin&password=admin&channel=1&stream=0.sdp?real_stream", username: "admin", password: "")
+check(xmCleared == "rtsp://192.168.1.60:554/user=admin&password=&channel=1&stream=0.sdp?real_stream", "empty default password clears query password in XM URL")
+
 // MARK: 汇总
 
 print("")

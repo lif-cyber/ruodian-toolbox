@@ -26,6 +26,10 @@ final class RtspPlayerController: ObservableObject {
     @Published private(set) var authModeText: String = ""
     /// 实际出画面的取流地址（模板自动匹配成功后回填给界面）
     @Published private(set) var resolvedURL: String = ""
+    /// 自动匹配到出厂默认账号时回填给界面（空字符串表示没有使用默认账号）
+    @Published private(set) var matchedCredential: String = ""
+    @Published private(set) var matchedUsername: String = ""
+    @Published private(set) var matchedPassword: String = ""
 
     private weak var displayLayer: AVSampleBufferDisplayLayer?
     private var stream: RtspLiveStream?
@@ -40,6 +44,15 @@ final class RtspPlayerController: ObservableObject {
     private var activeURL: String = ""
     private var activeUsername: String = ""
     private var activePassword: String = ""
+
+    // 出厂默认账号自动尝试上下文
+    private var defaultCredCandidates: [RtspDefaultCredential] = []
+    private var defaultCredIndex = 0
+    private var defaultCredStartTime = Date()
+    private var usingDefaultCredential = false
+    private var credentialVendor: String? = nil
+    private var credentialModel: String? = nil
+    private var credentialSource: String = ""
 
     private var formatDescription: CMVideoFormatDescription?
     private var formatCodec: RtspVideoCodec?
@@ -80,6 +93,18 @@ final class RtspPlayerController: ObservableObject {
         autoIndex = 0
         autoStartTime = Date()
         resolvedURL = ""
+        matchedCredential = ""
+        matchedUsername = ""
+        matchedPassword = ""
+        credentialVendor = vendor
+        credentialModel = model
+        credentialSource = source
+        let entered = RtspDefaultCredential(username: u, password: password)
+        defaultCredCandidates = RtspTemplates.defaultCredentials(vendor: vendor, source: source, model: model)
+            .filter { !($0.username == entered.username && $0.password == entered.password) }
+        defaultCredIndex = 0
+        defaultCredStartTime = Date()
+        usingDefaultCredential = false
         launchAttempt(urlString: patched, statusMessage: "正在连接摄像头…", isAuto: false)
     }
 
@@ -89,6 +114,9 @@ final class RtspPlayerController: ObservableObject {
         stream = nil
         autoCandidates = []
         autoIndex = 0
+        defaultCredCandidates = []
+        defaultCredIndex = 0
+        usingDefaultCredential = false
         resetDecoderState()
         displayLayer?.flush()
         state = .stopped
@@ -102,7 +130,8 @@ final class RtspPlayerController: ObservableObject {
         stream?.stop()
         stream = nil
         resetDecoderState()
-        activeURL = urlString
+        let effectiveURL = RtspTemplates.patchCredentialsInURL(urlString, username: activeUsername, password: activePassword)
+        activeURL = effectiveURL
 
         state = .connecting(statusMessage)
         detailText = statusMessage
@@ -113,7 +142,7 @@ final class RtspPlayerController: ObservableObject {
         authModeText = ""
         displayLayer?.flush()
 
-        let config = RtspLiveConfig(urlString: urlString, username: activeUsername, password: activePassword)
+        let config = RtspLiveConfig(urlString: effectiveURL, username: activeUsername, password: activePassword)
         let callbacks = RtspLiveStream.Callbacks(
             onStatus: { [weak self] text in
                 DispatchQueue.main.async { self?.handleStatus(text, gen: gen) }
@@ -171,8 +200,25 @@ final class RtspPlayerController: ObservableObject {
         guard gen == generation else { return }
         stream?.stop()
         stream = nil
+        let authProblem = isAuthError(message)
+
+        // 需要登录 / 账号密码不对：自动按识别到的品牌尝试公开的出厂默认账号（最多 3 个，每个只试一次）
+        if authProblem,
+           defaultCredIndex < defaultCredCandidates.count,
+           Date().timeIntervalSince(defaultCredStartTime) < autoTimeBudget {
+            let cred = defaultCredCandidates[defaultCredIndex]
+            defaultCredIndex += 1
+            activeUsername = cred.username
+            activePassword = cred.password
+            usingDefaultCredential = true
+            let brand = credentialBrandName
+            let note = "需要登录，正在自动尝试\(brand)默认账号（\(defaultCredIndex)/\(defaultCredCandidates.count)）：\(cred.display)"
+            launchAttempt(urlString: activeURL, statusMessage: note, isAuto: false)
+            return
+        }
+
         // 地址路径不对（404 / 无视频轨 / 不认该路径）时，自动换下一个常见品牌地址再试
-        if shouldAutoTry(message),
+        if !authProblem, shouldAutoTry(message),
            autoIndex < autoCandidates.count,
            Date().timeIntervalSince(autoStartTime) < autoTimeBudget {
             autoIndex += 1
@@ -183,14 +229,41 @@ final class RtspPlayerController: ObservableObject {
             launchAttempt(urlString: next, statusMessage: note, isAuto: true)
             return
         }
-        let tried = autoIndex
+
+        let triedPaths = autoIndex
+        let triedDefaults = defaultCredIndex
         let finalMessage: String
-        if tried > 0 {
-            finalMessage = "已自动尝试 \(tried + 1) 个常见品牌地址仍未出画面。\n最后一次错误：\(message)\n可以确认摄像头是否开启了 RTSP / ONVIF，或把摄像头型号和报错文字发给我。"
+        if authProblem {
+            var lines: [String] = []
+            if triedDefaults > 0 {
+                let list = defaultCredCandidates.prefix(triedDefaults).map { $0.display }.joined(separator: "、")
+                lines.append("已自动尝试 \(triedDefaults) 个\(credentialBrandName)常见默认账号（\(list)）仍无法登录。")
+            }
+            let hint = RtspTemplates.credentialHint(for: credentialVendor, source: credentialSource, model: credentialModel)
+            if !hint.isEmpty { lines.append(hint) }
+            if triedPaths > 0 {
+                lines.append("另外已自动尝试 \(triedPaths + 1) 个常见品牌地址。")
+            }
+            lines.append("最后一次错误：\(message)")
+            finalMessage = lines.joined(separator: "\n")
+        } else if triedPaths > 0 {
+            finalMessage = "已自动尝试 \(triedPaths + 1) 个常见品牌地址仍未出画面。\n最后一次错误：\(message)\n可以确认摄像头是否开启了 RTSP / ONVIF，或把摄像头型号和报错文字发给我。"
         } else {
             finalMessage = message
         }
         fail(finalMessage)
+    }
+
+    /// 是否是“需要登录 / 账号密码不对”类错误（只有这类错误才触发默认账号自动尝试）
+    private func isAuthError(_ message: String) -> Bool {
+        message.contains("用户名或密码不对")
+            || message.contains("要求输入用户名和密码")
+            || message.contains("401 Unauthorized")
+    }
+
+    private var credentialBrandName: String {
+        let key = RtspTemplates.brandKey(vendor: credentialVendor, source: credentialSource, model: credentialModel)
+        return key == "generic" ? "常见" : RtspTemplates.brandLabel(key)
     }
 
     /// 只有“路径/模板不对”类错误才自动试其他品牌地址；账号密码错、设备连不上、TCP 不被支持等直接报错，避免白等。
@@ -284,6 +357,11 @@ final class RtspPlayerController: ObservableObject {
             state = .playing
             detailText = ""
             if resolvedURL != activeURL { resolvedURL = activeURL }
+            if usingDefaultCredential {
+                matchedUsername = activeUsername
+                matchedPassword = activePassword
+                matchedCredential = "\(activeUsername) / \(activePassword.isEmpty ? "空密码" : activePassword)"
+            }
         }
         decodedFrames += 1
         frameCountText = "\(decodedFrames)"

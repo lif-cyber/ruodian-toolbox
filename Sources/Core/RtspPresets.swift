@@ -17,7 +17,20 @@ struct RtspPreset: Identifiable, Equatable {
     let quick: Bool
 }
 
+/// 厂商公开的出厂默认账号密码（用于自己的设备快速排查，每个品牌最多试 3 个，避免触发锁定）
+struct RtspDefaultCredential: Equatable {
+    let username: String
+    let password: String
+
+    var display: String {
+        "\(username) / \(password.isEmpty ? "空密码" : password)"
+    }
+}
+
 enum RtspTemplates {
+
+    /// 自动尝试默认账号的最大次数（刻意保持很少，降低设备锁定风险）
+    static let maxDefaultCredentialAttempts = 3
 
     struct BrandGroup: Identifiable {
         let id: String
@@ -115,6 +128,76 @@ enum RtspTemplates {
         return "generic"
     }
 
+    /// 按品牌返回公开的出厂默认账号密码（常见老设备默认值）。萤石 / 乐橙没有固定默认密码，返回空列表。
+    static func defaultCredentials(vendor: String?, source: String = "", model: String? = nil) -> [RtspDefaultCredential] {
+        let key = brandKey(vendor: vendor, source: source, model: model)
+        let rows: [(String, String)]
+        switch key {
+        case "hik":
+            rows = [("admin", "12345"), ("admin", "admin"), ("admin", "123456")]
+        case "dahua":
+            rows = [("admin", "admin"), ("admin", "123456"), ("admin", "888888")]
+        case "tplink":
+            rows = [("admin", "admin"), ("admin", "123456")]
+        case "uniview":
+            rows = [("admin", "123456"), ("admin", "admin")]
+        case "ezviz", "imou":
+            rows = []
+        case "xm":
+            rows = [("admin", ""), ("admin", "admin"), ("admin", "123456")]
+        case "topsee":
+            rows = [("admin", ""), ("admin", "123456"), ("admin", "admin")]
+        case "tiandy":
+            rows = [("admin", "111111"), ("admin", "123456"), ("admin", "admin")]
+        case "gwell":
+            rows = [("admin", "123456"), ("admin", "admin")]
+        case "reolink":
+            rows = [("admin", ""), ("admin", "admin")]
+        default:
+            rows = [("admin", "admin"), ("admin", "12345"), ("admin", "123456")]
+        }
+        var seen = Set<String>()
+        var out: [RtspDefaultCredential] = []
+        for r in rows where out.count < maxDefaultCredentialAttempts {
+            let id = "\(r.0)\n\(r.1)"
+            if seen.insert(id).inserted {
+                out.append(RtspDefaultCredential(username: r.0, password: r.1))
+            }
+        }
+        return out
+    }
+
+    /// 品牌默认密码提示（自动尝试失败后展示给用户）
+    static func credentialHint(for vendor: String?, source: String = "", model: String? = nil) -> String {
+        let key = brandKey(vendor: vendor, source: source, model: model)
+        switch key {
+        case "hik":
+            return "海康：老设备出厂默认多为 admin / 12345；新设备首次使用需在网页或 SADP 工具里激活并设置密码。"
+        case "dahua":
+            return "大华：老设备出厂默认多为 admin / admin；新设备首次使用需初始化密码。"
+        case "tplink":
+            return "水星/TP-LINK：密码通常是首次配置时设置的管理密码（用户名 admin），只有老款出厂默认才是 admin / admin。可在「水星安防」App 里重置。"
+        case "ezviz":
+            return "萤石没有固定默认密码：用户名 admin，密码是机身标签上的 6 位验证码（不是萤石云登录密码），并需在萤石云 App 里开启本地服务的 RTSP。"
+        case "imou":
+            return "乐橙没有固定默认密码：密码是 Imou Life 里「高级设置 → RTSP 密码」设置的密码，或机身标签上的安全码。"
+        case "uniview":
+            return "宇视：出厂默认多为 admin / 123456（首次登录会要求改密码）。"
+        case "xm":
+            return "雄迈/乔安：出厂默认多为 admin + 空密码 或 admin / admin，可在「XMEye / 有看头」App 里确认。"
+        case "topsee":
+            return "天视通：出厂默认多为 admin + 空密码 或 admin / 123456，可在「Seetong」App 里确认。"
+        case "tiandy":
+            return "天地伟业：出厂默认多为 admin / 111111 或 admin / 123456。"
+        case "gwell":
+            return "有看头/Yoosee：出厂默认多为 admin / 123456 或 admin / admin，改过密码后以 App 里设置的为准。"
+        case "reolink":
+            return "Reolink：首次使用需自己设置密码；老设备出厂可能是 admin + 空密码。"
+        default:
+            return "未知品牌只尝试了最常见的 admin 组合（最多 3 个）；具体密码请看机身标签或摄像头初始化时设置的密码，不要反复重试以免设备锁定。"
+        }
+    }
+
     static func brandLabel(_ key: String) -> String {
         switch key {
         case "hik": return "海康"
@@ -167,9 +250,8 @@ enum RtspTemplates {
         if !u.isEmpty {
             out = replaceQueryValue(out, key: "user", value: queryEncode(u))
         }
-        if !password.isEmpty {
-            out = replaceQueryValue(out, key: "password", value: queryEncode(password))
-        }
+        // 密码留空也要把查询串里的旧密码清掉（雄迈/乔安等把密码放在 URL 里）
+        out = replaceQueryValue(out, key: "password", value: queryEncode(password))
         return out
     }
 
