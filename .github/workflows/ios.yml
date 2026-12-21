@@ -47,6 +47,13 @@ jobs:
           swiftc -O Sources/Core/WebProbe.swift tools/webprobe_test/main.swift -o build/webprobetest
           ./build/webprobetest | tee build/webprobetest.log
 
+      - name: Plate recognizer self-test (plate parser / new energy / OCR confusion)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/PlateRecognizer.swift tools/plate_test/main.swift -o build/platetest
+          ./build/platetest | tee build/platetest.log
+
       - name: Scan tools self-test (camera parsers / diff / RTSP digest / SDP / export)
         run: |
           set -euo pipefail
@@ -158,7 +165,7 @@ jobs:
           run_lim 45 xcrun simctl install "$UDID" "$APP" || true
           mkdir -p build/screenshots
           START_SEC=$SECONDS
-          for screen in home myip portcheck lanscan scanhistory scanrecord scancompare camerafind rtsptest dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
+          for screen in home myip portcheck lanscan scanhistory scanrecord scancompare camerafind plate rtsptest dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
             if [ $((SECONDS - START_SEC)) -gt 330 ]; then echo "SCREENSHOT_TIME_BUDGET_EXCEEDED before ${screen}"; break; fi
             if [ "$screen" = "home" ]; then
               run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" || true

@@ -58,6 +58,8 @@ struct DebugLaunchView: View {
             NavigationStack { CameraDiscoveryView() }
         case "rtsptest":
             NavigationStack { RtspTesterView() }
+        case "plate":
+            NavigationStack { PlateRecognizerView() }
         case "rtsplive":
             let url = debugLaunchArg("-rtspurl") ?? "rtsp://192.168.1.64:554/Streaming/Channels/101"
             NavigationStack {
@@ -127,7 +129,7 @@ struct RootTabView: View {
 }
 
 enum ToolRoute: Hashable {
-    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, dns, httpCheck, availability, rdap
+    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, plate, dns, httpCheck, availability, rdap
     case subnet, vlsm, rangeCIDR, ipConvert, mac, storage, poe, codec, wifiQR
 }
 
@@ -160,6 +162,9 @@ enum ToolCatalog {
             ToolItem(route: .httpCheck, title: "HTTP 检测", subtitle: "状态码、耗时、响应头", icon: "arrow.left.arrow.right.circle.fill", color: AppTheme.accent, keywords: "http 网页 状态码 响应头 证书"),
             ToolItem(route: .availability, title: "网站可用性", subtitle: "常用网站一键连通性测试", icon: "checkmark.circle.fill", color: AppTheme.teal, keywords: "可用性 连通 测试 网站"),
             ToolItem(route: .rdap, title: "Whois 查询", subtitle: "域名 / IP 注册信息（RDAP）", icon: "doc.text.fill", color: AppTheme.purple, keywords: "whois rdap 域名 注册")
+        ]),
+        ToolGroup(title: "车牌与停车", items: [
+            ToolItem(route: .plate, title: "车牌识别", subtitle: "拍照/相册识车牌，校验类型、存记录", icon: "car.fill", color: AppTheme.orange, keywords: "车牌 车牌识别 蓝牌 黄牌 绿牌 新能源 停车 道闸 车辆 ocr 拍照 相册 校验 记录")
         ]),
         ToolGroup(title: "计算工具", items: [
             ToolItem(route: .subnet, title: "子网计算器", subtitle: "IPv4 / IPv6 网段、掩码、主机数", icon: "number.circle.fill", color: AppTheme.accent, keywords: "子网 掩码 cidr ipv4 ipv6 计算"),
@@ -278,6 +283,7 @@ struct HomeView: View {
         case .cameraFind: CameraDiscoveryView()
         case .rtspTest: RtspTesterView()
         case .rtspLive: RtspPlayerView(initialURL: "rtsp://192.168.1.64:554/Streaming/Channels/101", username: "admin", autoStart: false)
+        case .plate: PlateRecognizerView()
         case .dns: DNSView()
         case .httpCheck: HTTPCheckView()
         case .availability: AvailabilityView()
