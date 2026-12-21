@@ -183,6 +183,11 @@ jobs:
             done
             if [ "$ok" != "1" ]; then echo "BLANK ${screen}"; fi
           done
+          echo "=== plate OCR fixture (Vision on bundled synthetic plate) ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen plate -platefixture plate_ocr_selftest || true
+          sleep 7
+          run_lim 10 xcrun simctl io "$UDID" screenshot "build/screenshots/plateocr.png" >/dev/null 2>&1 || true
+          echo "PLATE OCR SHOT bytes=$(stat -f%z build/screenshots/plateocr.png 2>/dev/null || echo 0)"
           ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i ruodian > build/screenshots/_crashes.txt || echo "NO_CRASH_REPORTS" > build/screenshots/_crashes.txt
           cat build/screenshots/_crashes.txt
           run_lim 15 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true

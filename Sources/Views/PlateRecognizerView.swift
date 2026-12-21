@@ -100,6 +100,14 @@ struct PlateRecognizerView: View {
                 }
             }
         }
+        .onAppear {
+            // 仅自动化测试用：-platefixture 图片名 时自动识别内置测试图
+            guard selectedImage == nil, let fixture = debugLaunchArg("-platefixture"),
+                  let img = UIImage(named: fixture) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if selectedImage == nil { recognize(image: img, source: "测试图") }
+            }
+        }
         .confirmationDialog("清空全部车牌记录？", isPresented: $showClearConfirm, titleVisibility: .visible) {
             Button("清空", role: .destructive) { store.clear() }
             Button("取消", role: .cancel) {}
