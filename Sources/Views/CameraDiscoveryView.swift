@@ -47,7 +47,7 @@ struct CameraDiscoveryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { prepare() }
         .sheet(item: $webRequest) { req in
-            DeviceWebView(host: req.ip, ports: req.ports)
+            DeviceWebView(host: req.ip, ports: req.ports, vendor: req.vendor, model: req.model, source: req.source)
         }
         .sheet(item: $cameraSheet) { item in
             switch item {
@@ -138,7 +138,7 @@ struct CameraDiscoveryView: View {
     private func deviceRow(_ d: CameraDevice) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                openWeb(d)
+                openLive(d)
             } label: {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(alignment: .center, spacing: 8) {
@@ -269,13 +269,13 @@ struct CameraDiscoveryView: View {
     private var tipsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("识别到设备后能做什么").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            Text("• 点「看实时画面」：按品牌自动套用海康 / 大华 RTSP 地址，输入账号密码后直接在 App 内解码显示摄像头画面（不依赖网页插件，支持 H.264 / H.265）。")
+            Text("• 点「看实时画面」或设备卡片：按识别到的品牌自动套用 RTSP 地址（海康 / 大华 / 水星·TP-LINK / 宇视 / 萤石 / 乐橙 / 雄迈·乔安 / 天视通 / 天地伟业 / 有看头 / Reolink 等 11 类），输入账号密码后直接在 App 内解码显示摄像头画面（不依赖网页插件，支持 H.264 / H.265）；模板不对会自动逐个尝试常见地址。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("• 点设备或「打开网页」：直接用它报出来的 HTTP 端口打开管理页（不用再猜端口）；打不开时应用会自动尝试常见登录路径并给出中文诊断。")
+            Text("• 点「打开网页」：直接用它报出来的 HTTP 端口打开管理页（不用再猜端口）；打不开时应用会自动尝试常见登录路径并给出中文诊断。网页提示“下载浏览器插件”时，App 会自动弹出「改用 App 实时画面」入口，不用再回网页里找。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("• 点「测试 RTSP」：按品牌自动套用海康 / 大华取流地址模板，输入账号密码验证 OPTIONS + DESCRIBE 握手并解析编码（H.264 / H.265 / 音频）。")
+            Text("• 点「测试 RTSP」：按品牌自动套用对应取流地址模板，输入账号密码验证 OPTIONS + DESCRIBE 握手并解析编码（H.264 / H.265 / 音频）。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text("• 海康 SADP 也会发现录像机（NVR）和部分萤石设备；大华 DHDiscover 也会发现大华录像机和对讲门口机。")
@@ -294,7 +294,7 @@ struct CameraDiscoveryView: View {
         } else {
             ports = [80, 443, 8000, 8080, 8001, 8081, 81, 88, 8899]
         }
-        webRequest = DeviceWebRequest(ip: d.ip, ports: ports)
+        webRequest = DeviceWebRequest(ip: d.ip, ports: ports, vendor: d.vendor, model: d.model, source: d.source)
     }
 
     private func openRTSP(_ d: CameraDevice) {

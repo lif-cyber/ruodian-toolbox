@@ -72,6 +72,36 @@ enum WebPageClassifier {
         return false
     }
 
+    /// 识别摄像头网页后台的“需要安装浏览器插件才能预览”提示页
+    /// 例如水星 / TP-LINK 的“点击此处下载浏览器插件，安装后请重新进入该页面”
+    static func requiresPlugin(title: String, text: String) -> Bool {
+        let compact = collapse(title + " " + text)
+        if compact.isEmpty { return false }
+        let strong = [
+            "浏览器插件",
+            "下载插件",
+            "安装插件",
+            "插件下载",
+            "请下载插件",
+            "请安装插件",
+            "安装后请重新进入",
+            "点击此处下载浏览器",
+            "download plugin",
+            "install plugin",
+            "browser plugin",
+            "plugin required",
+            "requires plugin",
+            "please install the plugin",
+            "activex control",
+            "download the plugin"
+        ]
+        if strong.contains(where: { compact.contains($0) }) { return true }
+        let hasPlugin = compact.contains("插件") || compact.contains("plugin")
+        let hasAction = compact.contains("下载") || compact.contains("安装") || compact.contains("浏览器")
+            || compact.contains("download") || compact.contains("install") || compact.contains("browser")
+        return hasPlugin && hasAction
+    }
+
     static func title(in html: String) -> String? {
         guard let r = html.range(of: "<title[^>]*>(.*?)</title>", options: [.regularExpression, .caseInsensitive]) else { return nil }
         var s = String(html[r])

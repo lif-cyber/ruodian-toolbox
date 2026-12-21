@@ -22,6 +22,9 @@ struct DeviceWebRequest: Identifiable {
     let id = UUID()
     let ip: String
     let ports: [UInt16]
+    var vendor: String? = nil
+    var model: String? = nil
+    var source: String = ""
 }
 
 /// 处理 WKWebView 的 HTTP Basic / Digest 认证挑战，交给 SwiftUI 弹窗输入账号密码
@@ -116,6 +119,19 @@ struct WebViewRepresentable: UIViewRepresentable {
             parent.onLoading(false)
             parent.onError(nil)
             parent.onNav(webView.canGoBack, webView.canGoForward)
+            inspect(webView)
+            // 有些后台（Vue/React 单页）在 didFinish 之后才渲染出内容，补查两次
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, weak webView] in
+                guard let self = self, let webView = webView else { return }
+                self.inspect(webView)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self, weak webView] in
+                guard let self = self, let webView = webView else { return }
+                self.inspect(webView)
+            }
+        }
+
+        private func inspect(_ webView: WKWebView) {
             let js = "(function(){try{return (document.title||'') + '\\n' + ((document.body && document.body.innerText) ? document.body.innerText.slice(0,1200) : '');}catch(e){return '';}})()"
             webView.evaluateJavaScript(js) { [weak self] res, _ in
                 guard let self = self, let s = res as? String else { return }
@@ -207,6 +223,17 @@ struct WebViewRepresentable: UIViewRepresentable {
 struct DeviceWebView: View {
     let host: String
     let ports: [UInt16]
+    let vendor: String?
+    let model: String?
+    let source: String
+
+    init(host: String, ports: [UInt16], vendor: String? = nil, model: String? = nil, source: String = "") {
+        self.host = host
+        self.ports = ports
+        self.vendor = vendor
+        self.model = model
+        self.source = source
+    }
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var box = WebBox()
@@ -221,6 +248,9 @@ struct DeviceWebView: View {
     @State private var canBack = false
     @State private var canForward = false
     @State private var webErrorDetected = false
+    @State private var pluginRequired = false
+    @State private var pluginBannerDismissed = false
+    @State private var showLive = false
     @State private var reviewRawPage = false
     @State private var authUser = ""
     @State private var authPass = ""
@@ -262,12 +292,19 @@ struct DeviceWebView: View {
                                 onInspect: { title, text in
                                     let bad = WebPageClassifier.isEmbeddedErrorPage(title: title, text: text)
                                     if bad != webErrorDetected { webErrorDetected = bad }
+                                    let needsPlugin = WebPageClassifier.requiresPlugin(title: title, text: text)
+                                    if needsPlugin != pluginRequired {
+                                        pluginRequired = needsPlugin
+                                        if needsPlugin { pluginBannerDismissed = false }
+                                    }
                                 }
                             )
                             if let msg = errorMessage {
                                 errorOverlay(msg)
                             } else if shouldShowDiagnostic {
                                 diagnosticOverlay
+                            } else if shouldShowPluginBanner {
+                                pluginBanner
                             }
                         }
                     }
@@ -352,6 +389,84 @@ struct DeviceWebView: View {
             }
         } message: {
             Text(authMessage)
+        }
+        .sheet(isPresented: $showLive) {
+            NavigationStack {
+                RtspPlayerView(initialURL: liveURL, username: "admin", prefillName: liveTemplateName,
+                               vendor: vendor, model: model, source: source, autoStart: false)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { showLive = false }
+                        }
+                    }
+            }
+        }
+    }
+
+    // MARK: - 需要浏览器插件提示
+
+    private var shouldShowPluginBanner: Bool {
+        phase == .browsing && errorMessage == nil && pluginRequired && !pluginBannerDismissed
+    }
+
+    private var livePath: String {
+        let raw = RtspTemplates.path(for: vendor, source: source, model: model)
+        return RtspTemplates.applyPlaceholders(raw, username: "admin", password: "")
+    }
+
+    private var liveURL: String {
+        "rtsp://\(host):554\(livePath)"
+    }
+
+    private var liveTemplateName: String {
+        RtspTemplates.name(for: vendor, source: source, model: model)
+    }
+
+    /// 摄像头网页提示“下载浏览器插件”时的引导卡片：iPhone 装不了插件，一键切到 App 内原生 RTSP 实时画面
+    private var pluginBanner: some View {
+        VStack {
+            Spacer()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "puzzlepiece.extension.fill")
+                        .font(.title3)
+                        .foregroundStyle(AppTheme.orange)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("这个网页需要电脑浏览器插件")
+                            .font(.headline)
+                        Text("iPhone / iPad 装不了这种插件，网页里看不到画面。改用 App 内的原生实时画面，不需要插件。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        pluginBannerDismissed = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    showLive = true
+                } label: {
+                    Label("改用 App 实时画面", systemImage: "play.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                Text("将打开 \(liveURL)（\(liveTemplateName)），输入摄像头密码后点「连接画面」。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+            .padding(16)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
+            .padding(14)
         }
     }
 
@@ -503,6 +618,8 @@ struct DeviceWebView: View {
         currentURL = start
         errorMessage = nil
         webErrorDetected = false
+        pluginRequired = false
+        pluginBannerDismissed = false
         reviewRawPage = false
         isLoading = true
         phase = .browsing
@@ -517,6 +634,8 @@ struct DeviceWebView: View {
         authBox.cancel()
         errorMessage = nil
         webErrorDetected = false
+        pluginRequired = false
+        pluginBannerDismissed = false
         reviewRawPage = false
         isLoading = true
         if let u = currentURL { box.load(u) }
@@ -527,6 +646,8 @@ struct DeviceWebView: View {
         authBox.cancel()
         errorMessage = nil
         webErrorDetected = false
+        pluginRequired = false
+        pluginBannerDismissed = false
         reviewRawPage = false
         isLoading = true
         currentURL = u

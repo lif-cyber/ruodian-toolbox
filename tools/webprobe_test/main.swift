@@ -47,7 +47,20 @@ allOK = check("base candidates include port 8000 and https", bases.contains("htt
 let customBases = WebEntryFinder.baseCandidates(ip: "192.168.1.50", openPorts: [8888]).map { $0.absoluteString }
 allOK = check("custom reported port 8888 is probed first", customBases.first == "http://192.168.1.50:8888") && allOK
 
-// 7. 标题提取
+// 7. 摄像头“需要下载浏览器插件”提示页识别（水星 MIPC3286W-4 / TP-LINK 等）
+let pluginText = "预览 信息 设置 admin 帮助 本地文件 退出\n点击此处下载浏览器插件，安装后请重新进入该页面\n主码流 实时"
+allOK = check("MIPC web plugin prompt detected",
+              WebPageClassifier.requiresPlugin(title: "水星安防 | MIPC3286W-4 5.0", text: pluginText)) && allOK
+allOK = check("plugin prompt detected in english",
+              WebPageClassifier.requiresPlugin(title: "IP Camera", text: "Please download the plugin and re-open this page")) && allOK
+allOK = check("normal live preview page not flagged as plugin prompt",
+              !WebPageClassifier.requiresPlugin(title: "水星安防 | MIPC3286W-4 5.0", text: "预览 信息 设置 主码流 子码流 正在播放 实时画面")) && allOK
+allOK = check("empty page not flagged as plugin prompt",
+              !WebPageClassifier.requiresPlugin(title: "", text: "")) && allOK
+allOK = check("goAhead 404 page not flagged as plugin prompt",
+              !WebPageClassifier.requiresPlugin(title: "Document Error: Site or Page Not Found", text: "Access Error: Site or Page Not Found Cannot open URL")) && allOK
+
+// 8. 标题提取
 allOK = check("title extraction", WebPageClassifier.title(in: "<html><head><TITLE> 登录页 </TITLE></head></html>") == "登录页") && allOK
 
 print(allOK ? "ALL PASS" : "SOME FAILED")
