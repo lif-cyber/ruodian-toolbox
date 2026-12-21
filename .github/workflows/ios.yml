@@ -90,6 +90,41 @@ jobs:
           swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspMedia.swift Sources/Core/RtspLiveStream.swift Sources/Core/RtspPresets.swift tools/rtsp_media_test/main.swift -o build/rtspmediatest
           ./build/rtspmediatest | tee build/rtspmediatest.log
 
+      - name: Snapshot client self-test (brand paths / image magic / Basic + Digest / fallback / default credential)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspPresets.swift Sources/Core/SnapshotClient.swift tools/snapshot_test/main.swift -o build/snapshottest
+          ./build/snapshottest | tee build/snapshottest.log
+          python3 tools/snapshot_mock/mock_snapshot_server.py --port 18092 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_basic.log 2>&1 &
+          S1=$!
+          python3 tools/snapshot_mock/mock_snapshot_server.py --port 18093 --auth basic --user admin --pass ABCDEF --path /cgi-bin/snapshot.cgi > build/mock_snap_ezviz.log 2>&1 &
+          S2=$!
+          python3 tools/snapshot_mock/mock_snapshot_server.py --port 18094 --auth digest --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_digest.log 2>&1 &
+          S3=$!
+          python3 tools/snapshot_mock/mock_snapshot_server.py --port 18095 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/102/picture > build/mock_snap_fallback.log 2>&1 &
+          S4=$!
+          trap "kill $S1 $S2 $S3 $S4 2>/dev/null || true" EXIT
+          sleep 1
+          echo "=== Basic auto default credential (wrong entered pass -> admin/12345) ==="
+          SNAP_TEST_IP=127.0.0.1 SNAP_TEST_PORT=18092 SNAP_TEST_USER=admin SNAP_TEST_PASS=wrongpass SNAP_TEST_VENDOR=Hikvision SNAP_TEST_MODEL=DS-2CD2T47WD-L SNAP_TEST_EXPECT_DEFAULT=1 ./build/snapshottest | tee build/snap_live_basic.log
+          grep -q "SNAP_LIVE_OK" build/snap_live_basic.log
+          echo "=== EZVIZ CS- model -> first candidate CGI snapshot ==="
+          SNAP_TEST_IP=127.0.0.1 SNAP_TEST_PORT=18093 SNAP_TEST_USER=admin SNAP_TEST_PASS=ABCDEF SNAP_TEST_MODEL=CS-E3-X-8A3WF ./build/snapshottest | tee build/snap_live_ezviz.log
+          grep -q "SNAP_LIVE_OK.*path=/cgi-bin/snapshot.cgi" build/snap_live_ezviz.log
+          echo "=== HTTP Digest auth ==="
+          SNAP_TEST_IP=127.0.0.1 SNAP_TEST_PORT=18094 SNAP_TEST_USER=admin SNAP_TEST_PASS=12345 SNAP_TEST_VENDOR=Hikvision SNAP_TEST_MODEL=DS-2CD2T47WD-L ./build/snapshottest | tee build/snap_live_digest.log
+          grep -q "SNAP_LIVE_OK.*auth=Digest" build/snap_live_digest.log
+          echo "=== 404 path fallback -> ISAPI sub stream ==="
+          SNAP_TEST_IP=127.0.0.1 SNAP_TEST_PORT=18095 SNAP_TEST_USER=admin SNAP_TEST_PASS=12345 SNAP_TEST_VENDOR=Hikvision SNAP_TEST_MODEL=DS-2CD2T47WD-L ./build/snapshottest | tee build/snap_live_fallback.log
+          grep -q "SNAP_LIVE_OK.*path=/ISAPI/Streaming/channels/102/picture" build/snap_live_fallback.log
+          echo "--- mock basic log ---"
+          cat build/mock_snap_basic.log || true
+          echo "--- mock digest log ---"
+          cat build/mock_snap_digest.log || true
+          echo "--- mock fallback log ---"
+          cat build/mock_snap_fallback.log || true
+
       - name: RTSP live mock-camera end-to-end test (H.264/H.265 + Digest / Basic / none / wrong password)
         run: |
           set -euo pipefail
@@ -215,7 +250,7 @@ jobs:
           run_lim 45 xcrun simctl install "$UDID" "$APP" || true
           mkdir -p build/screenshots
           START_SEC=$SECONDS
-          for screen in plate plategate home myip portcheck lanscan scanhistory scanrecord scancompare camerafind rtsptest dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
+          for screen in plate plategate home myip portcheck lanscan scanhistory scanrecord scancompare camerafind rtsptest snapshot dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
             if [ $((SECONDS - START_SEC)) -gt 330 ]; then echo "SCREENSHOT_TIME_BUDGET_EXCEEDED before ${screen}"; break; fi
             if [ "$screen" = "home" ]; then
               run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" || true
@@ -381,6 +416,53 @@ jobs:
         with:
           name: rtsp-live-screenshot
           path: build/live
+          if-no-files-found: ignore
+
+      # 用本地 mock HTTP 快照接口在模拟器里验证「错密码 → 自动默认账号 → 显示单帧图片」与失败诊断页
+      - name: Simulator HTTP snapshot smoke test (mock Basic + auto default credential + failure view)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          run_lim() { local secs="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$secs" "$@"; }
+          UDID="$(run_lim 30 bash -c 'xcrun simctl list devices available | grep -E "^\s+iPhone" | grep -oE "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}" | tail -1' || true)"
+          if [ -z "$UDID" ]; then echo "no simulator"; exit 0; fi
+          run_lim 45 xcrun simctl boot "$UDID" || true
+          run_lim 150 xcrun simctl bootstatus "$UDID" -b || true
+          APP="build/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app"
+          test -d "$APP"
+          run_lim 45 xcrun simctl install "$UDID" "$APP" || true
+          python3 -u tools/snapshot_mock/mock_snapshot_server.py --port 18096 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_sim.log 2>&1 &
+          SP=$!
+          trap "kill $SP 2>/dev/null || true" EXIT
+          sleep 1
+          mkdir -p build/snapshot
+          echo "=== snapshot success: wrong entered password -> auto default admin/12345 ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen snapshot -snapip 127.0.0.1 -snapport 18096 -snapuser admin -snappass wrongpass -snapvendor Hikvision -snapmodel DS-2CD2T47WD-L -snapauto 1 || true
+          for i in 1 2 3 4; do
+            sleep 2
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/snapshot/snapshot-ok-$i.png" >/dev/null 2>&1 || true
+            echo "SNAPSHOT OK SHOT $i bytes=$(stat -f%z "build/snapshot/snapshot-ok-$i.png" 2>/dev/null || echo 0)"
+          done
+          echo "--- mock snapshot server log ---"
+          cat build/mock_snap_sim.log || true
+          if grep -q "SNAP_LOGIN_OK user=admin auth=basic" build/mock_snap_sim.log && grep -q "SNAP_SERVE" build/mock_snap_sim.log; then echo "SNAPSHOT_AUTO_DEFAULT_VERIFIED"; else echo "SNAPSHOT_AUTO_DEFAULT_NOT_OBSERVED"; fi
+          echo "=== snapshot failure view (closed HTTP port 18099) ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen snapshot -snapip 127.0.0.1 -snapport 18099 -snapvendor Hikvision -snapmodel DS-2CD2T47WD-L -snapauto 1 || true
+          for i in 1 2 3; do
+            sleep 2
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/snapshot/snapshot-fail-$i.png" >/dev/null 2>&1 || true
+            echo "SNAPSHOT FAIL SHOT $i bytes=$(stat -f%z "build/snapshot/snapshot-fail-$i.png" 2>/dev/null || echo 0)"
+          done
+          run_lim 15 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          ls -l build/snapshot
+
+      - name: Upload snapshot smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-screenshot
+          path: build/snapshot
           if-no-files-found: ignore
   plate-ocr-host:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.plate_ocr_only }}

@@ -680,6 +680,7 @@ struct DeviceWebView: View {
     @State private var pluginRequired = false
     @State private var pluginBannerDismissed = false
     @State private var showLive = false
+    @State private var showSnapshot = false
     @State private var reviewRawPage = false
     @State private var authUser = ""
     @State private var authPass = ""
@@ -842,6 +843,29 @@ struct DeviceWebView: View {
                     }
             }
         }
+        .sheet(isPresented: $showSnapshot) {
+            let snapPort: UInt16 = ports.first(where: { $0 != 443 }) ?? 80
+            let snapHost = currentURL?.host ?? host
+            let note = [model, vendor].compactMap { $0 }.joined(separator: " · ")
+            NavigationStack {
+                SnapshotView(prefill: SnapshotPrefill(
+                    ip: snapHost,
+                    port: snapPort,
+                    username: autoLogin.matched?.username ?? "admin",
+                    password: autoLogin.matched?.password ?? authPass,
+                    vendor: vendor,
+                    model: model,
+                    source: source,
+                    autoStart: true,
+                    originNote: note.isEmpty ? nil : note
+                ), autoStart: true)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { showSnapshot = false }
+                        }
+                    }
+            }
+        }
     }
 
     // MARK: - 自动尝试默认账号提示条
@@ -962,7 +986,7 @@ struct DeviceWebView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("这个网页需要电脑浏览器插件")
                             .font(.headline)
-                        Text("iPhone / iPad 装不了这种插件，网页里看不到画面。改用 App 内的原生实时画面，不需要插件。")
+                        Text("iPhone / iPad 装不了这种插件，网页里看不到画面。改用 App 内的原生实时画面，不需要插件；如果 RTSP 554 没开，也可以先抓一张 HTTP 快照。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -985,7 +1009,15 @@ struct DeviceWebView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                Text("将打开 \(liveURL)（\(liveTemplateName)），输入摄像头密码后点「连接画面」。")
+                Button {
+                    showSnapshot = true
+                } label: {
+                    Label("抓 HTTP 快照（单帧兜底）", systemImage: "camera.fill")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Text("实时画面：将打开 \(liveURL)（\(liveTemplateName)），输入摄像头密码后点「连接画面」。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

@@ -56,6 +56,7 @@ struct RtspPlayerView: View {
     @State private var password: String
     @State private var showPassword = false
     @State private var didAutoStart = false
+    @State private var snapshotPrefill: SnapshotPrefill? = nil
     private let prefillName: String?
     private let prefillVendor: String?
     private let prefillModel: String?
@@ -110,6 +111,16 @@ struct RtspPlayerView: View {
             guard !cred.isEmpty else { return }
             if username != controller.matchedUsername { username = controller.matchedUsername }
             if password != controller.matchedPassword { password = controller.matchedPassword }
+        }
+        .sheet(item: $snapshotPrefill) { p in
+            NavigationStack {
+                SnapshotView(prefill: p, autoStart: p.autoStart)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { snapshotPrefill = nil }
+                        }
+                    }
+            }
         }
     }
 
@@ -280,11 +291,61 @@ struct RtspPlayerView: View {
                 Text("没有出画面").font(.headline).foregroundStyle(AppTheme.red)
             }
             ErrorNote(text: msg)
+            if msg.contains("Connection refused") || msg.contains("554") {
+                Text("554 端口拒绝连接说明摄像头没有开启 RTSP（或端口不对）。可以先抓一张 HTTP 快照（单帧）确认画面，或在摄像头网页后台 / 萤石云 App 里打开本地服务后再试实时画面。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if RtspTemplates.brandKey(vendor: prefillVendor, source: prefillSource, model: prefillModel) == "ezviz" {
+                Text("萤石 / CS- 型号默认关闭 RTSP：在「萤石云视频」App → 我的 → 工具 → 局域网设备预览 → 设置 → 更多设置 → 本地服务开关里打开 RTSP；如果固件没有这个开关，只能用萤石云 App 看实时画面。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+                openSnapshotFallback()
+            } label: {
+                Label("改用 HTTP 快照（单帧兜底）", systemImage: "camera.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+
             Text("连不上时 App 会自动挨个尝试常见品牌地址；需要登录或密码不对时，会按品牌自动尝试公开的出厂默认账号（最多 3 个）。也可以点下面「全部品牌模板」手动选，或把摄像头型号和报错文字发给我。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .card()
+    }
+
+    private func openSnapshotFallback() {
+        let raw = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = RtspClient.normalizeURL(raw)?.host ?? ""
+        let key = RtspTemplates.brandKey(vendor: prefillVendor, source: prefillSource, model: prefillModel)
+        let brand: String? = {
+            switch key {
+            case "ezviz": return "萤石模板"
+            case "hik": return "海康模板"
+            case "dahua": return "大华模板"
+            case "imou": return "乐橙模板"
+            case "tplink": return "水星 / TP-LINK 模板"
+            default: return nil
+            }
+        }()
+        let note = [prefillModel, brand].compactMap { $0 }.joined(separator: " · ")
+        snapshotPrefill = SnapshotPrefill(
+            ip: host,
+            port: 80,
+            username: username.isEmpty ? "admin" : username,
+            password: password,
+            vendor: prefillVendor,
+            model: prefillModel,
+            source: prefillSource,
+            autoStart: !host.isEmpty,
+            originNote: note.isEmpty ? nil : note
+        )
     }
 
     // MARK: 输入区域

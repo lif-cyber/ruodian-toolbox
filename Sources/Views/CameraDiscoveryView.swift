@@ -19,11 +19,13 @@ struct CameraDiscoveryView: View {
     private enum CameraSheet: Identifiable {
         case rtsp(RtspPrefill)
         case live(RtspPrefill)
+        case snapshot(SnapshotPrefill)
 
         var id: String {
             switch self {
             case .rtsp(let p): return "rtsp-\(p.id.uuidString)"
             case .live(let p): return "live-\(p.id.uuidString)"
+            case .snapshot(let p): return "snapshot-\(p.id.uuidString)"
             }
         }
     }
@@ -66,6 +68,15 @@ struct CameraDiscoveryView: View {
                     RtspPlayerView(initialURL: "rtsp://\(p.ip):\(p.port)\(path)", username: "admin",
                                    prefillName: p.templateName, vendor: p.vendor, model: p.model, source: p.source,
                                    autoStart: true)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { cameraSheet = nil }
+                            }
+                        }
+                }
+            case .snapshot(let p):
+                NavigationStack {
+                    SnapshotView(prefill: p, autoStart: p.autoStart)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("关闭") { cameraSheet = nil }
@@ -194,6 +205,19 @@ struct CameraDiscoveryView: View {
             }
             .buttonStyle(.plain)
 
+            let brandKey = RtspTemplates.brandKey(vendor: d.vendor, source: d.source, model: d.model)
+            if brandKey == "ezviz" {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.orange)
+                    Text("萤石 / CS- 型号默认关闭 RTSP：实时画面打不开时，可先点「抓 HTTP 快照」试单帧，或在萤石云 App 开本地服务 → RTSP。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             VStack(spacing: 8) {
                 Button {
                     openLive(d)
@@ -203,6 +227,16 @@ struct CameraDiscoveryView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button {
+                    openSnapshot(d)
+                } label: {
+                    Label("抓 HTTP 快照（单帧兜底）", systemImage: "camera.fill")
+                        .font(.footnote.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
                 .controlSize(.small)
 
                 HStack(spacing: 10) {
@@ -272,6 +306,10 @@ struct CameraDiscoveryView: View {
             Text("• 点「看实时画面」或设备卡片：按识别到的品牌自动套用 RTSP 地址（海康 / 大华 / 水星·TP-LINK / 宇视 / 萤石 / 乐橙 / 雄迈·乔安 / 天视通 / 天地伟业 / 有看头 / Reolink 等 11 类），输入账号密码后直接在 App 内解码显示摄像头画面（不依赖网页插件，支持 H.264 / H.265）；模板不对会自动逐个尝试常见地址。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text("• 点「抓 HTTP 快照」：RTSP 554 端口没开、提示 Connection refused 时的单帧兜底。按品牌自动尝试常见 HTTP 快照路径（海康/萤石 ISAPI、大华/乐橙 CGI、水星/TP-LINK 等），支持 Basic/Digest 认证，留空密码会自动试公开默认账号；只抓一张图，不依赖 554。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("• 萤石 / CS- 型号经常默认关闭 RTSP 和本地快照：先看卡片上的提示，或去「萤石云视频」App → 我的 → 工具 → 局域网设备预览 → 设置 → 更多设置 → 本地服务开关里打开 RTSP。")
             Text("• 点「打开网页」：直接用它报出来的 HTTP 端口打开管理页（不用再猜端口）；打不开时应用会自动尝试常见登录路径并给出中文诊断。网页提示“下载浏览器插件”时，App 会自动弹出「改用 App 实时画面」入口，不用再回网页里找。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -320,6 +358,33 @@ struct CameraDiscoveryView: View {
             vendor: d.vendor,
             model: d.model,
             source: d.source
+        ))
+    }
+
+    private func openSnapshot(_ d: CameraDevice) {
+        let key = RtspTemplates.brandKey(vendor: d.vendor, source: d.source, model: d.model)
+        let brand: String? = {
+            switch key {
+            case "ezviz": return "萤石模板"
+            case "hik": return "海康模板"
+            case "dahua": return "大华模板"
+            case "imou": return "乐橙模板"
+            case "tplink": return "水星 / TP-LINK 模板"
+            case "uniview": return "宇视模板"
+            default: return nil
+            }
+        }()
+        let note = [d.model, brand].compactMap { $0 }.joined(separator: " · ")
+        cameraSheet = .snapshot(SnapshotPrefill(
+            ip: d.ip,
+            port: d.httpPort ?? 80,
+            username: "admin",
+            password: "",
+            vendor: d.vendor,
+            model: d.model,
+            source: d.source,
+            autoStart: true,
+            originNote: note.isEmpty ? nil : note
         ))
     }
 

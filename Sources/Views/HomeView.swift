@@ -83,6 +83,22 @@ struct DebugLaunchView: View {
                                source: debugLaunchArg("-rtspsource") ?? "",
                                autoStart: debugLaunchArg("-rtspurl") != nil)
             }
+        case "snapshot":
+            let rawPort = UInt16(debugLaunchArg("-snapport") ?? "80") ?? 80
+            let prefill = SnapshotPrefill(
+                ip: debugLaunchArg("-snapip") ?? "192.168.3.103",
+                port: rawPort,
+                username: debugLaunchArg("-snapuser") ?? "admin",
+                password: debugLaunchArg("-snappass") ?? "",
+                vendor: debugLaunchArg("-snapvendor"),
+                model: debugLaunchArg("-snapmodel"),
+                source: debugLaunchArg("-snapsource") ?? "HTTP 快照测试",
+                autoStart: debugLaunchArg("-snapauto") != nil,
+                originNote: debugLaunchArg("-snapmodel").map { "模拟摄像头 \($0)" }
+            )
+            NavigationStack {
+                SnapshotView(prefill: prefill, autoStart: debugLaunchArg("-snapauto") != nil)
+            }
         case "dns":
             NavigationStack { DNSView() }
         case "httpcheck":
@@ -140,7 +156,7 @@ struct RootTabView: View {
 }
 
 enum ToolRoute: Hashable {
-    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, plate, plateGate, dns, httpCheck, availability, rdap
+    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, snapshot, plate, plateGate, dns, httpCheck, availability, rdap
     case subnet, vlsm, rangeCIDR, ipConvert, mac, storage, poe, codec, wifiQR
 }
 
@@ -169,6 +185,7 @@ enum ToolCatalog {
             ToolItem(route: .cameraFind, title: "摄像头识别", subtitle: "ONVIF / 海康SADP / 大华 找摄像头", icon: "video.fill", color: AppTheme.red, keywords: "摄像头 摄像机 监控 onvif sadp 海康 大华 nvr 录像机 型号 mac 端口 识别"),
             ToolItem(route: .rtspTest, title: "RTSP 测试", subtitle: "测摄像头取流地址、账号与编码", icon: "play.rectangle.fill", color: AppTheme.purple, keywords: "rtsp 取流 测试 视频 海康 大华 编码 sdp h264 h265 地址"),
             ToolItem(route: .rtspLive, title: "实时画面", subtitle: "直连摄像头 RTSP 看监控画面", icon: "play.tv.fill", color: AppTheme.red, keywords: "rtsp 实时 画面 预览 播放 看画面 摄像头 监控 直播 h264 h265 海康 大华"),
+            ToolItem(route: .snapshot, title: "HTTP 快照", subtitle: "抓单帧截图，RTSP 不通时兜底", icon: "camera.fill", color: AppTheme.teal, keywords: "http 快照 抓拍 截图 snapshot 单帧 图片 摄像头 监控 萤石 海康 大华 水星 554 兜底"),
             ToolItem(route: .dns, title: "DNS 查询", subtitle: "多公共 DNS 对比解析记录", icon: "globe", color: AppTheme.purple, keywords: "dns a aaaa mx txt cname 解析 传播"),
             ToolItem(route: .httpCheck, title: "HTTP 检测", subtitle: "状态码、耗时、响应头", icon: "arrow.left.arrow.right.circle.fill", color: AppTheme.accent, keywords: "http 网页 状态码 响应头 证书"),
             ToolItem(route: .availability, title: "网站可用性", subtitle: "常用网站一键连通性测试", icon: "checkmark.circle.fill", color: AppTheme.teal, keywords: "可用性 连通 测试 网站"),
@@ -295,6 +312,7 @@ struct HomeView: View {
         case .cameraFind: CameraDiscoveryView()
         case .rtspTest: RtspTesterView()
         case .rtspLive: RtspPlayerView(initialURL: "rtsp://192.168.1.64:554/Streaming/Channels/101", username: "admin", autoStart: false)
+        case .snapshot: SnapshotView()
         case .plate: PlateRecognizerView()
         case .plateGate: PlateGateScanView()
         case .dns: DNSView()

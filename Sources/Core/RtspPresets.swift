@@ -112,9 +112,11 @@ enum RtspTemplates {
     /// 根据 ONVIF / SADP / 型号字符串判断品牌。子品牌要先于母品牌判断（萤石不是普通海康、乐橙不是普通大华）。
     static func brandKey(vendor: String?, source: String, model: String? = nil) -> String {
         let v = ((vendor ?? "") + " " + source + " " + (model ?? "")).lowercased()
+        let rawModel = (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         func has(_ keys: [String]) -> Bool { keys.contains { v.contains($0) } }
 
-        if has(["ezviz", "萤石"]) { return "ezviz" }
+        // 萤石型号普遍以 CS- 开头（如 CS-E3-X-8A3WF），ONVIF 往往只返回型号不返回厂商名
+        if has(["ezviz", "萤石"]) || rawModel.hasPrefix("cs-") || rawModel.hasPrefix("cs_") { return "ezviz" }
         if has(["imou", "乐橙"]) { return "imou" }
         if has(["mercury", "mercusys", "水星", "tp-link", "tp link", "tplink", "tapo", "普联", "mipc", "tl-ipc"]) { return "tplink" }
         if has(["uniview", "unv", "宇视"]) { return "uniview" }
