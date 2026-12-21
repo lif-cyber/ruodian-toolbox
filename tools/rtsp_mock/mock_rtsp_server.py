@@ -48,16 +48,32 @@ def split_annexb(data):
     return nals
 
 
-def load_access_units(path):
+def nal_type(nal, codec):
+    if codec == "h265":
+        return (nal[0] >> 1) & 0x3F
+    return nal[0] & 0x1F
+
+
+def load_access_units(path, codec="h264"):
     with open(path, "rb") as f:
         nals = split_annexb(f.read())
     aus, cur = [], []
     for nal in nals:
-        t = nal[0] & 0x1F
-        cur.append(nal)
-        if t in (1, 5):
-            aus.append(cur)
-            cur = []
+        t = nal_type(nal, codec)
+        if codec == "h265":
+            # 新访问单元：遇到 VCL（type 0..31），前面的 VPS/SPS/PPS/SEI 属于同一帧
+            if t == 32 and cur:
+                aus.append(cur)
+                cur = []
+            cur.append(nal)
+            if t <= 31:
+                aus.append(cur)
+                cur = []
+        else:
+            cur.append(nal)
+            if t in (1, 5):
+                aus.append(cur)
+                cur = []
     if cur:
         aus.append(cur)
     if not aus:
@@ -100,18 +116,29 @@ def check_auth(method, headers, auth_mode, user, password):
 
 
 class MockCamera:
-    def __init__(self, port, auth_mode, user, password, fixture, fps):
+    def __init__(self, port, auth_mode, user, password, fixture, fps, codec="h264"):
         self.port = port
         self.auth_mode = auth_mode
         self.user = user
         self.password = password
-        self.aus = load_access_units(fixture)
+        self.codec = codec
+        self.aus = load_access_units(fixture, codec)
         self.fps = fps
         self.ticks_per_frame = 90000 // fps
-        # SDP sprop-parameter-sets 用第一帧前面的 SPS / PPS
-        sps = next(n for n in self.aus[0] if (n[0] & 0x1F) == 7)
-        pps = next(n for n in self.aus[0] if (n[0] & 0x1F) == 8)
-        self.sprop = f"{base64.b64encode(sps).decode()},{base64.b64encode(pps).decode()}"
+        # SDP sprop 参数集用第一帧前面的 VPS/SPS/PPS（H.264 为 SPS/PPS）
+        if codec == "h265":
+            vps = next(n for n in self.aus[0] if nal_type(n, codec) == 32)
+            sps = next(n for n in self.aus[0] if nal_type(n, codec) == 33)
+            pps = next(n for n in self.aus[0] if nal_type(n, codec) == 34)
+            params = f"sprop-vps={base64.b64encode(vps).decode()};sprop-sps={base64.b64encode(sps).decode()};sprop-pps={base64.b64encode(pps).decode()}"
+            media_line = "a=rtpmap:96 H265/90000\r\n"
+            fmtp_line = f"a=fmtp:96 {params}\r\n"
+        else:
+            sps = next(n for n in self.aus[0] if (n[0] & 0x1F) == 7)
+            pps = next(n for n in self.aus[0] if (n[0] & 0x1F) == 8)
+            params = f"sprop-parameter-sets={base64.b64encode(sps).decode()},{base64.b64encode(pps).decode()}"
+            media_line = "a=rtpmap:96 H264/90000\r\n"
+            fmtp_line = f"a=fmtp:96 packetization-mode=1;profile-level-id=42C01F;{params}\r\n"
         self.sdp = (
             "v=0\r\n"
             "o=- 0 0 IN IP4 127.0.0.1\r\n"
@@ -121,9 +148,9 @@ class MockCamera:
             "a=tool:RuoDian Mock RTSP\r\n"
             "a=control:*\r\n"
             "m=video 0 RTP/AVP 96\r\n"
-            "a=rtpmap:96 H264/90000\r\n"
-            f"a=fmtp:96 packetization-mode=1;profile-level-id=42C01F;sprop-parameter-sets={self.sprop}\r\n"
-            "a=control:trackID=1\r\n"
+            + media_line
+            + fmtp_line
+            + "a=control:trackID=1\r\n"
             "m=audio 0 RTP/AVP 0\r\n"
             "a=rtpmap:0 PCMU/8000\r\n"
             "a=control:trackID=2\r\n"
@@ -349,7 +376,9 @@ class MockCamera:
         ])
 
     def packetize_au(self, au, seq, timestamp):
-        """把一个访问单元封成若干 RTP 包（STAP-A 合并 SPS+PPS，大 NAL 用 FU-A）。"""
+        """把一个访问单元封成若干 RTP 包：H.264 STAP-A/FU-A；H.265 AP/FU。"""
+        if self.codec == "h265":
+            return self.packetize_au_h265(au, seq, timestamp)
         payloads = []  # [(payload, is_last_of_nal)] 先展开成按 NAL 的包列表，最后给最后一个包打 marker
 
         # 把相邻的 SPS(7) + PPS(8) 合并为一个 STAP-A 包
@@ -387,6 +416,43 @@ class MockCamera:
             seq = (seq + 1) & 0xFFFF
         return packets
 
+    def packetize_au_h265(self, au, seq, timestamp):
+        """H.265（RFC 7798）：VPS+SPS+PPS 用 AP 合并，大 NAL 用 FU（PayloadHdr type=49）。"""
+        payloads = []
+        i = 0
+        while i < len(au):
+            nal = au[i]
+            t = nal_type(nal, self.codec)
+            if t == 32 and i + 2 < len(au) and nal_type(au[i + 1], self.codec) == 33 and nal_type(au[i + 2], self.codec) == 34:
+                payload = bytes([0x60, 0x01])  # PayloadHdr: type 48 (Aggregation Packet)
+                for p in (nal, au[i + 1], au[i + 2]):
+                    payload += len(p).to_bytes(2, "big") + p
+                payloads.append(payload)
+                i += 3
+                continue
+            if len(nal) <= MTU_PAYLOAD:
+                payloads.append(nal)
+            else:
+                # FU: PayloadHdr（保留 layerId/tid 低位，type 改为 49）+ FU header + 数据
+                hdr0 = (nal[0] & 0x81) | (49 << 1)
+                hdr1 = nal[1]
+                body = nal[2:]
+                offset = 0
+                while offset < len(body):
+                    chunk = body[offset:offset + MTU_PAYLOAD - 3]
+                    start = offset == 0
+                    end = offset + len(chunk) >= len(body)
+                    fh = (0x80 if start else 0) | (0x40 if end else 0) | t
+                    payloads.append(bytes([hdr0, hdr1, fh]) + chunk)
+                    offset += len(chunk)
+            i += 1
+        packets = []
+        for idx, payload in enumerate(payloads):
+            marker = idx == len(payloads) - 1
+            packets.append(self.rtp_header(marker, seq, timestamp) + payload)
+            seq = (seq + 1) & 0xFFFF
+        return packets
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -395,9 +461,13 @@ def main():
     ap.add_argument("--user", default="admin")
     ap.add_argument("--password", default="admin123")
     ap.add_argument("--fixture", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixture.h264"))
+    ap.add_argument("--codec", choices=["h264", "h265"], default="h264")
     ap.add_argument("--fps", type=int, default=12)
     args = ap.parse_args()
-    cam = MockCamera(args.port, args.auth, args.user, args.password, args.fixture, args.fps)
+    fixture = args.fixture
+    if args.codec == "h265" and args.fixture.endswith("fixture.h264"):
+        fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixture_h265.h264")
+    cam = MockCamera(args.port, args.auth, args.user, args.password, fixture, args.fps, codec=args.codec)
     try:
         cam.serve()
     except KeyboardInterrupt:
