@@ -96,16 +96,24 @@ jobs:
           mkdir -p build
           swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspPresets.swift Sources/Core/SnapshotClient.swift tools/snapshot_test/main.swift -o build/snapshottest
           ./build/snapshottest | tee build/snapshottest.log
-          python3 tools/snapshot_mock/mock_snapshot_server.py --port 18092 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_basic.log 2>&1 &
+          python3 -u tools/snapshot_mock/mock_snapshot_server.py --port 18092 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_basic.log 2>&1 &
           S1=$!
-          python3 tools/snapshot_mock/mock_snapshot_server.py --port 18093 --auth basic --user admin --pass ABCDEF --path /cgi-bin/snapshot.cgi > build/mock_snap_ezviz.log 2>&1 &
+          python3 -u tools/snapshot_mock/mock_snapshot_server.py --port 18093 --auth basic --user admin --pass ABCDEF --path /cgi-bin/snapshot.cgi > build/mock_snap_ezviz.log 2>&1 &
           S2=$!
-          python3 tools/snapshot_mock/mock_snapshot_server.py --port 18094 --auth digest --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_digest.log 2>&1 &
+          python3 -u tools/snapshot_mock/mock_snapshot_server.py --port 18094 --auth digest --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_digest.log 2>&1 &
           S3=$!
-          python3 tools/snapshot_mock/mock_snapshot_server.py --port 18095 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/102/picture > build/mock_snap_fallback.log 2>&1 &
+          python3 -u tools/snapshot_mock/mock_snapshot_server.py --port 18095 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/102/picture > build/mock_snap_fallback.log 2>&1 &
           S4=$!
           trap "kill $S1 $S2 $S3 $S4 2>/dev/null || true" EXIT
-          sleep 1
+          for p in 18092 18093 18094 18095; do
+            for i in $(seq 1 50); do
+              if curl -s --max-time 2 -o /dev/null "http://127.0.0.1:$p/__ready"; then break; fi
+              sleep 0.2
+            done
+          done
+          for f in build/mock_snap_basic.log build/mock_snap_ezviz.log build/mock_snap_digest.log build/mock_snap_fallback.log; do
+            echo "--- startup $f ---"; cat "$f" || true
+          done
           echo "=== Basic auto default credential (wrong entered pass -> admin/12345) ==="
           SNAP_TEST_IP=127.0.0.1 SNAP_TEST_PORT=18092 SNAP_TEST_USER=admin SNAP_TEST_PASS=wrongpass SNAP_TEST_VENDOR=Hikvision SNAP_TEST_MODEL=DS-2CD2T47WD-L SNAP_TEST_EXPECT_DEFAULT=1 ./build/snapshottest | tee build/snap_live_basic.log
           grep -q "SNAP_LIVE_OK" build/snap_live_basic.log
@@ -435,7 +443,10 @@ jobs:
           python3 -u tools/snapshot_mock/mock_snapshot_server.py --port 18096 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_sim.log 2>&1 &
           SP=$!
           trap "kill $SP 2>/dev/null || true" EXIT
-          sleep 1
+          for i in $(seq 1 50); do
+            if curl -s --max-time 2 -o /dev/null "http://127.0.0.1:18096/__ready"; then break; fi
+            sleep 0.2
+          done
           mkdir -p build/snapshot
           echo "=== snapshot success: wrong entered password -> auto default admin/12345 ==="
           run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen snapshot -snapip 127.0.0.1 -snapport 18096 -snapuser admin -snappass wrongpass -snapvendor Hikvision -snapmodel DS-2CD2T47WD-L -snapauto 1 || true

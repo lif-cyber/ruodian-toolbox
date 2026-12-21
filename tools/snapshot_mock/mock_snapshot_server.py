@@ -8,10 +8,25 @@ import base64
 import hashlib
 import os
 import re
+import socketserver
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+
+
+class SnapshotHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 32
+
+    def server_bind(self):
+        # 跳过 HTTPServer.server_bind 里的 socket.getfqdn()：
+        # macOS/CI 上反向解析 127.0.0.1 可能卡住数秒，导致 mock 还没开始监听就超时。
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
 
 ARGS = None
 FIXTURE = b""
@@ -148,7 +163,7 @@ def main():
     if not FIXTURE.startswith(b"\xff\xd8\xff"):
         print(f"fixture is not JPEG: {ARGS.fixture}", file=sys.stderr)
         sys.exit(2)
-    srv = ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler)
+    srv = SnapshotHTTPServer(("127.0.0.1", ARGS.port), Handler)
     log(f"MOCK_SNAPSHOT_START port={ARGS.port} auth={ARGS.auth} path={ARGS.path} fixture={len(FIXTURE)}B user={ARGS.user}")
     try:
         srv.serve_forever()
