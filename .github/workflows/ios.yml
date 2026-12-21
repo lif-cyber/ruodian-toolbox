@@ -157,6 +157,34 @@ jobs:
           path: out/RuoDianToolbox-${{ env.VER }}-unsigned.ipa
           if-no-files-found: error
 
+      - name: Plate OCR fixture smoke test (Vision on bundled synthetic plate)
+        continue-on-error: true
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          run_lim() { local secs="$1"; shift; perl -e 'alarm shift; exec @ARGV' "$secs" "$@"; }
+          UDID="$(run_lim 30 bash -c 'xcrun simctl list devices available | grep -E "^\s+iPhone" | grep -oE "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}" | tail -1' || true)"
+          if [ -z "$UDID" ]; then echo "no simulator"; exit 0; fi
+          run_lim 45 xcrun simctl boot "$UDID" || true
+          run_lim 150 xcrun simctl bootstatus "$UDID" -b || true
+          APP="build/dd/Build/Products/Debug-iphonesimulator/$SCHEME.app"
+          test -d "$APP"
+          run_lim 45 xcrun simctl install "$UDID" "$APP" || true
+          mkdir -p build/plateocr
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen plate -platefixture plate_ocr_selftest || true
+          sleep 8
+          run_lim 15 xcrun simctl io "$UDID" screenshot "build/plateocr/plateocr.png" || true
+          echo "PLATE OCR SHOT bytes=$(stat -f%z build/plateocr/plateocr.png 2>/dev/null || echo 0)"
+          ls -l build/plateocr
+
+      - name: Upload plate OCR screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plate-ocr-screenshot
+          path: build/plateocr
+          if-no-files-found: ignore
+
       # 模拟器逐屏截图放在打包之后：即使模拟器环境异常也不会阻塞 IPA 出包
       - name: Boot simulator and capture screenshots
         continue-on-error: true
@@ -174,7 +202,7 @@ jobs:
           run_lim 45 xcrun simctl install "$UDID" "$APP" || true
           mkdir -p build/screenshots
           START_SEC=$SECONDS
-          for screen in home myip portcheck lanscan scanhistory scanrecord scancompare camerafind plate rtsptest dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
+          for screen in plate home myip portcheck lanscan scanhistory scanrecord scancompare camerafind rtsptest dns httpcheck availability rdap subnet vlsm rangecidr ipconvert mac storage poe codec wifiqr refhome ref-ports ref-wifi ref-mask ref-ipranges ref-dhcp about; do
             if [ $((SECONDS - START_SEC)) -gt 330 ]; then echo "SCREENSHOT_TIME_BUDGET_EXCEEDED before ${screen}"; break; fi
             if [ "$screen" = "home" ]; then
               run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" || true
