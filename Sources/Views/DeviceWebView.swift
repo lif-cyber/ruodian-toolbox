@@ -72,6 +72,7 @@ final class WebAutoLoginBox: ObservableObject {
     @Published private(set) var statusText: String? = nil
     @Published private(set) var matched: PlateGateCredential? = nil
     @Published private(set) var failureMessage: String? = nil
+    @Published private(set) var matchedBannerDismissed = false
 
     let vendorName: String
     let candidates: [PlateGateCredential]
@@ -91,6 +92,7 @@ final class WebAutoLoginBox: ObservableObject {
     }
 
     var hasCandidates: Bool { !candidates.isEmpty }
+    var isMatchedVisible: Bool { matched != nil && !matchedBannerDismissed }
 
     func beginIfNeeded() {
         guard !candidates.isEmpty, matched == nil, startedAt == nil else { return }
@@ -106,6 +108,7 @@ final class WebAutoLoginBox: ObservableObject {
 
     private func finishSuccess(_ c: PlateGateCredential) {
         matched = c
+        matchedBannerDismissed = false
         failureMessage = nil
         statusText = nil
         active = false
@@ -136,6 +139,12 @@ final class WebAutoLoginBox: ObservableObject {
     func markChallengeSuccessIfPending() {
         guard active, matched == nil, let c = lastChallengeCredential else { return }
         finishSuccess(c)
+    }
+
+    /// WebKit 有时再次收到同一认证挑战时 previousFailureCount 仍为 0；若缓存的正是刚试过的自动候选，应换下一个而不是反复重试
+    func shouldReplaceCachedChallenge(_ cred: URLCredential) -> Bool {
+        guard active, matched == nil, !formInFlight, let last = lastChallengeCredential else { return false }
+        return last.username == (cred.user ?? "") && last.password == (cred.password ?? "")
     }
 
     func challengeExhausted() {
@@ -205,6 +214,10 @@ final class WebAutoLoginBox: ObservableObject {
 
     func dismissFailure() {
         failureMessage = nil
+    }
+
+    func dismissMatchedBanner() {
+        matchedBannerDismissed = true
     }
 }
 
@@ -348,8 +361,8 @@ struct WebViewRepresentable: UIViewRepresentable {
           }
           var pws = Array.prototype.slice.call(document.querySelectorAll('input[type=password]')).filter(vis);
           var txt = ((document.body && document.body.innerText) || '').slice(0, 3000);
-          var err = /(密码错误|用户名或密码错误|账号或密码错误|用户名或密码不正确|登录失败|登录超时|密码不正确|账号不存在|invalid password|incorrect password|wrong password|login failed|authentication failed)/i.test(txt);
-          var lock = /(账号.{0,6}(锁定|冻结)|账户.{0,6}(锁定|冻结)|已锁定|禁止登录|尝试次数过多|locked out|too many attempts)/i.test(txt);
+          var err = /(密码错误|用户名或密码.{0,4}(错误|不正确|有误)|账号或密码.{0,4}(错误|不正确|有误)|密码不正确|登录失败|登录超时|账号不存在|用户不存在|invalid password|incorrect password|wrong password|login failed|authentication failed)/i.test(txt);
+          var lock = /(已被?锁定|已被?冻结|已锁定|已冻结|禁止登录|禁止访问|尝试次数过多|错误次数过多|失败次数过多|请.{0,10}分钟后再试|请.{0,10}分钟后再登录|locked out|account.{0,12}locked|too many attempts)/i.test(txt);
           return JSON.stringify({hasPw: pws.length > 0, err: err, lock: lock, url: location.href || ''});
         })()
         """
@@ -538,8 +551,12 @@ struct WebViewRepresentable: UIViewRepresentable {
                     parent.authBox.cache[key] = nil
                 }
                 if challenge.previousFailureCount == 0, let cached = parent.authBox.cache[key] {
-                    completionHandler(.useCredential, cached)
-                    return
+                    if let auto = parent.autoLogin, auto.shouldReplaceCachedChallenge(cached) {
+                        parent.authBox.cache[key] = nil
+                    } else {
+                        completionHandler(.useCredential, cached)
+                        return
+                    }
                 }
                 if let auto = parent.autoLogin, auto.hasCandidates {
                     if let cand = auto.nextChallengeCredential() {
@@ -718,11 +735,14 @@ struct DeviceWebView: View {
                                 diagnosticOverlay
                             } else if shouldShowPluginBanner {
                                 pluginBanner
-                            } else if shouldShowAutoLoginBanner {
-                                autoLoginBannerOverlay
                             }
                         }
                     }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if shouldShowAutoLoginBanner {
+                    autoLoginBannerCard
                 }
             }
             .navigationTitle(phase == .discovering ? host : titleText)
@@ -827,78 +847,79 @@ struct DeviceWebView: View {
     // MARK: - 自动尝试默认账号提示条
 
     private var shouldShowAutoLoginBanner: Bool {
-        phase == .browsing && errorMessage == nil && (autoLogin.matched != nil || autoLogin.failureMessage != nil || autoLogin.statusText != nil)
+        phase == .browsing && errorMessage == nil && (autoLogin.isMatchedVisible || autoLogin.failureMessage != nil || autoLogin.statusText != nil)
     }
 
-    private var autoLoginBannerOverlay: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 10) {
-                bannerIcon
-                    .font(.subheadline)
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 3) {
-                    if let m = autoLogin.matched {
-                        Text("已自动匹配默认账号：\(m.display)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AppTheme.green)
-                        Text("已用 \(autoLogin.vendorName) 的公开出厂默认账号登录，成功后请尽快到后台修改密码。")
-                            .font(.caption2)
+    private var autoLoginBannerCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            bannerIcon
+                .font(.subheadline)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                if let m = autoLogin.matched, autoLogin.isMatchedVisible {
+                    Text("已自动匹配默认账号：\(m.display)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.green)
+                    Text("已用 \(autoLogin.vendorName) 的公开出厂默认账号登录，成功后请尽快到后台修改密码。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let f = autoLogin.failureMessage {
+                    Text("自动登录未完成")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.orange)
+                    Text(f)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let s = autoLogin.statusText {
+                    HStack(alignment: .center, spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(s)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else if let f = autoLogin.failureMessage {
-                        Text("自动登录未完成")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AppTheme.orange)
-                        Text(f)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if let s = autoLogin.statusText {
-                        HStack(alignment: .center, spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(s)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
                     }
-                }
-                Spacer(minLength: 4)
-                if autoLogin.matched == nil && autoLogin.failureMessage != nil {
-                    Button {
-                        autoLogin.dismissFailure()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(bannerTint.opacity(0.4), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            if autoLogin.isMatchedVisible || autoLogin.failureMessage != nil {
+                Button {
+                    if autoLogin.isMatchedVisible {
+                        autoLogin.dismissMatchedBanner()
+                    } else {
+                        autoLogin.dismissFailure()
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(bannerTint.opacity(0.4), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
     }
 
     private var bannerTint: Color {
-        if autoLogin.matched != nil { return AppTheme.green }
+        if autoLogin.isMatchedVisible { return AppTheme.green }
         if autoLogin.failureMessage != nil { return AppTheme.orange }
         return AppTheme.accent
     }
 
     @ViewBuilder
     private var bannerIcon: some View {
-        if autoLogin.matched != nil {
+        if autoLogin.isMatchedVisible {
             Image(systemName: "checkmark.shield.fill")
                 .foregroundStyle(AppTheme.green)
         } else if autoLogin.failureMessage != nil {

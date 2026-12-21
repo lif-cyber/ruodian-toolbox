@@ -56,17 +56,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>臻识科技 车牌识别相机 - 设备管理</title>
 <style>
-  body {{ font-family: -apple-system, "PingFang SC", sans-serif; background: #f2f4f7; margin: 0; padding: 22px 16px; }}
-  .hero {{ background: #1677ff; color: #fff; border-radius: 16px; padding: 18px; }}
-  .hero h1 {{ margin: 0 0 4px; font-size: 20px; }}
-  .hero p {{ margin: 0; opacity: .88; font-size: 13px; }}
-  .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }}
-  .tile {{ background: #fff; border-radius: 14px; padding: 14px; box-shadow: 0 3px 12px rgba(0,0,0,.06); }}
-  .tile b {{ display: block; font-size: 17px; margin-bottom: 4px; }}
-  .tile span {{ color: #667085; font-size: 12px; }}
-  .list {{ background: #fff; border-radius: 14px; padding: 14px; margin-top: 12px; }}
-  .list h2 {{ font-size: 15px; margin: 0 0 8px; }}
-  .row {{ display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #f0f2f5; font-size: 14px; }}
+  body { font-family: -apple-system, "PingFang SC", sans-serif; background: #f2f4f7; margin: 0; padding: 22px 16px; }
+  .hero { background: #1677ff; color: #fff; border-radius: 16px; padding: 18px; }
+  .hero h1 { margin: 0 0 4px; font-size: 20px; }
+  .hero p { margin: 0; opacity: .88; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .tile { background: #fff; border-radius: 14px; padding: 14px; box-shadow: 0 3px 12px rgba(0,0,0,.06); }
+  .tile b { display: block; font-size: 17px; margin-bottom: 4px; }
+  .tile span { color: #667085; font-size: 12px; }
+  .list { background: #fff; border-radius: 14px; padding: 14px; margin-top: 12px; }
+  .list h2 { font-size: 15px; margin: 0 0 8px; }
+  .row { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #f0f2f5; font-size: 14px; }
 </style>
 </head>
 <body>
