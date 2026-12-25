@@ -132,7 +132,11 @@ enum RtspTemplates {
 
     /// 按品牌返回公开的出厂默认账号密码（常见老设备默认值）。萤石 / 乐橙没有固定默认密码，返回空列表。
     static func defaultCredentials(vendor: String?, source: String = "", model: String? = nil) -> [RtspDefaultCredential] {
-        let key = brandKey(vendor: vendor, source: source, model: model)
+        defaultCredentials(forBrand: brandKey(vendor: vendor, source: source, model: model))
+    }
+
+    /// 已知品牌标识（brandKey）对应的公开出厂默认账号；密码库会在此基础上按成功率排序并补充已验证密码。
+    static func defaultCredentials(forBrand key: String) -> [RtspDefaultCredential] {
         let rows: [(String, String)]
         switch key {
         case "hik":

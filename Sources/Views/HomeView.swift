@@ -72,16 +72,21 @@ struct DebugLaunchView: View {
             let path = comps?.path
             DeviceWebView(host: h, ports: [p], vendor: PlateGateVendors.displayName(for: vendorKey), model: nil, source: "车牌道闸扫描", plateVendorKey: vendorKey, autoTryDefaults: true, preferredPath: (path == "/" || path == "") ? nil : path)
         case "rtsplive":
-            let url = debugLaunchArg("-rtspurl") ?? "rtsp://192.168.1.64:554/Streaming/Channels/101"
+            let argURL = debugLaunchArg("-rtspurl") ?? "rtsp://192.168.1.64:554/Streaming/Channels/101"
+            let host = URLComponents(string: argURL)?.host ?? ""
+            let saved = debugLaunchArg("-rtspvault") != nil ? CameraCredentialVault.shared.camera(ip: host) : nil
+            let url = saved?.rtspURL ?? argURL
             NavigationStack {
                 RtspPlayerView(initialURL: url,
-                               username: debugLaunchArg("-rtspuser") ?? (debugLaunchArg("-rtspurl") != nil ? "admin" : ""),
-                               password: debugLaunchArg("-rtsppass") ?? "",
-                               prefillName: debugLaunchArg("-rtspurl") != nil ? "模拟摄像头测试流" : nil,
-                               vendor: debugLaunchArg("-rtspvendor"),
-                               model: debugLaunchArg("-rtspmodel"),
-                               source: debugLaunchArg("-rtspsource") ?? "",
-                               autoStart: debugLaunchArg("-rtspurl") != nil)
+                               username: debugLaunchArg("-rtspuser") ?? saved?.username ?? (debugLaunchArg("-rtspurl") != nil ? "admin" : ""),
+                               password: debugLaunchArg("-rtsppass") ?? saved?.password ?? "",
+                               prefillName: debugLaunchArg("-rtspurl") != nil ? (saved != nil ? "密码库记忆回放测试" : "模拟摄像头测试流") : nil,
+                               vendor: debugLaunchArg("-rtspvendor") ?? saved?.vendor,
+                               model: debugLaunchArg("-rtspmodel") ?? saved?.model,
+                               source: debugLaunchArg("-rtspsource") ?? saved?.source ?? "",
+                               autoStart: debugLaunchArg("-rtspurl") != nil || saved != nil,
+                               deviceIP: host.isEmpty ? nil : host,
+                               deviceMAC: saved?.mac)
             }
         case "snapshot":
             let rawPort = UInt16(debugLaunchArg("-snapport") ?? "80") ?? 80
@@ -99,6 +104,8 @@ struct DebugLaunchView: View {
             NavigationStack {
                 SnapshotView(prefill: prefill, autoStart: debugLaunchArg("-snapauto") != nil)
             }
+        case "credvault":
+            NavigationStack { CredentialLibraryView() }
         case "dns":
             NavigationStack { DNSView() }
         case "httpcheck":
@@ -156,7 +163,7 @@ struct RootTabView: View {
 }
 
 enum ToolRoute: Hashable {
-    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, snapshot, plate, plateGate, dns, httpCheck, availability, rdap
+    case myIP, portCheck, lanScan, cameraFind, rtspTest, rtspLive, snapshot, credentialVault, plate, plateGate, dns, httpCheck, availability, rdap
     case subnet, vlsm, rangeCIDR, ipConvert, mac, storage, poe, codec, wifiQR
 }
 
@@ -205,6 +212,7 @@ enum ToolCatalog {
             ToolItem(route: .poe, title: "PoE 功率计算", subtitle: "摄像头+AP 功耗与交换机预算", icon: "bolt.fill", color: AppTheme.teal, keywords: "poe 功率 交换机 功耗 计算")
         ]),
         ToolGroup(title: "现场助手", items: [
+            ToolItem(route: .credentialVault, title: "摄像头密码库", subtitle: "已记密码与品牌成功率，可删可清空", icon: "key.fill", color: AppTheme.green, keywords: "摄像头 密码 密码库 记住 账号 成功率 优先 萤石 海康 大华 水星 乐橙 宇视"),
             ToolItem(route: .wifiQR, title: "WiFi 二维码", subtitle: "生成扫码连 Wi-Fi 的二维码", icon: "qrcode", color: AppTheme.accent, keywords: "wifi 二维码 qr ssid 密码"),
             ToolItem(route: .codec, title: "编码转换", subtitle: "Base64 / URL / HEX / 时间戳 / JWT", icon: "curlybraces", color: AppTheme.purple, keywords: "base64 url hex 编码 解码 时间戳 json jwt")
         ])
@@ -313,6 +321,7 @@ struct HomeView: View {
         case .rtspTest: RtspTesterView()
         case .rtspLive: RtspPlayerView(initialURL: "rtsp://192.168.1.64:554/Streaming/Channels/101", username: "admin", autoStart: false)
         case .snapshot: SnapshotView()
+        case .credentialVault: CredentialLibraryView()
         case .plate: PlateRecognizerView()
         case .plateGate: PlateGateScanView()
         case .dns: DNSView()

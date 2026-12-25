@@ -833,9 +833,17 @@ struct DeviceWebView: View {
             Text(authMessage)
         }
         .sheet(isPresented: $showLive) {
+            let saved = CameraCredentialVault.shared.camera(ip: host)
+            let port = saved?.rtspPort ?? 554
+            let rawPath = saved?.rtspPath ?? livePath
+            let u = saved?.username ?? "admin"
+            let pw = saved?.password ?? ""
+            let path = RtspTemplates.applyPlaceholders(rawPath, username: u, password: pw)
             NavigationStack {
-                RtspPlayerView(initialURL: liveURL, username: "admin", prefillName: liveTemplateName,
-                               vendor: vendor, model: model, source: source, autoStart: false)
+                RtspPlayerView(initialURL: "rtsp://\(host):\(port)\(path)", username: u, password: pw,
+                               prefillName: liveTemplateName,
+                               vendor: vendor, model: model, source: source,
+                               autoStart: saved != nil, deviceIP: host)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("关闭") { showLive = false }
@@ -847,12 +855,13 @@ struct DeviceWebView: View {
             let snapPort: UInt16 = ports.first(where: { $0 != 443 }) ?? 80
             let snapHost = currentURL?.host ?? host
             let note = [model, vendor].compactMap { $0 }.joined(separator: " · ")
+            let saved = CameraCredentialVault.shared.camera(ip: snapHost)
             NavigationStack {
                 SnapshotView(prefill: SnapshotPrefill(
                     ip: snapHost,
                     port: snapPort,
-                    username: autoLogin.matched?.username ?? "admin",
-                    password: autoLogin.matched?.password ?? authPass,
+                    username: saved?.username ?? autoLogin.matched?.username ?? "admin",
+                    password: saved?.password ?? autoLogin.matched?.password ?? authPass,
                     vendor: vendor,
                     model: model,
                     source: source,
@@ -1017,7 +1026,7 @@ struct DeviceWebView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                Text("实时画面：将打开 \(liveURL)（\(liveTemplateName)），输入摄像头密码后点「连接画面」。")
+                Text("实时画面：将打开 \(liveURL)（\(liveTemplateName)），已记住密码的摄像头会自动带入并直接连接；否则输入摄像头密码后点「连接画面」。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

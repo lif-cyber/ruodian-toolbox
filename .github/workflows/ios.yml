@@ -90,11 +90,22 @@ jobs:
           swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspMedia.swift Sources/Core/RtspLiveStream.swift Sources/Core/RtspPresets.swift tools/rtsp_media_test/main.swift -o build/rtspmediatest
           ./build/rtspmediatest | tee build/rtspmediatest.log
 
-      - name: Snapshot client self-test (brand paths / image magic / Basic + Digest / fallback / default credential)
+      - name: Credential vault self-test (camera memory by MAC/IP + brand success-rate ordering + delete/clear)
+        env:
+          RUODIAN_CREDENTIAL_IN_MEMORY: "1"
         run: |
           set -euo pipefail
           mkdir -p build
-          swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspPresets.swift Sources/Core/SnapshotClient.swift tools/snapshot_test/main.swift -o build/snapshottest
+          swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspPresets.swift Sources/Core/CameraCredentialVault.swift tools/vault_test/main.swift -o build/vaulttest
+          ./build/vaulttest | tee build/vaulttest.log
+
+      - name: Snapshot client self-test (brand paths / image magic / Basic + Digest / fallback / default credential)
+        env:
+          RUODIAN_CREDENTIAL_IN_MEMORY: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          swiftc -O Sources/Core/IPMath.swift Sources/Core/RtspClient.swift Sources/Core/RtspPresets.swift Sources/Core/CameraCredentialVault.swift Sources/Core/SnapshotClient.swift tools/snapshot_test/main.swift -o build/snapshottest
           ./build/snapshottest | tee build/snapshottest.log
           python3 -u tools/snapshot_mock/mock_snapshot_server.py --port 18092 --auth basic --user admin --pass 12345 --path /ISAPI/Streaming/channels/101/picture > build/mock_snap_basic.log 2>&1 &
           S1=$!
@@ -396,6 +407,15 @@ jobs:
           done
           echo "--- mock H264 camera log ---"
           tail -20 build/mock_sim.log || true
+          echo "=== remembered credential auto play (no user/pass args -> from vault) ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen rtsplive -rtspurl "rtsp://127.0.0.1:18557/live" -rtspvault 1 || true
+          for i in 1 2 3 4 5; do
+            sleep 3
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/live/rtsp-remembered-$i.png" >/dev/null 2>&1 || true
+            echo "REMEMBERED CRED SHOT $i bytes=$(stat -f%z "build/live/rtsp-remembered-$i.png" 2>/dev/null || echo 0)"
+          done
+          echo "--- mock H264 camera log after remembered launch ---"
+          tail -40 build/mock_sim.log || true
           echo "--- mock H265 camera log ---"
           tail -20 build/mock_sim_h265.log || true
           echo "=== auto path fallback (start wrong Hik path, mock only accepts /stream1) ==="
@@ -458,6 +478,42 @@ jobs:
           echo "--- mock snapshot server log ---"
           cat build/mock_snap_sim.log || true
           if grep -q "SNAP_LOGIN_OK user=admin auth=basic" build/mock_snap_sim.log && grep -q "SNAP_SERVE" build/mock_snap_sim.log; then echo "SNAPSHOT_AUTO_DEFAULT_VERIFIED"; else echo "SNAPSHOT_AUTO_DEFAULT_NOT_OBSERVED"; fi
+          echo "=== verify saved credential persisted in simulator app container ==="
+          run_lim 15 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          sleep 1
+          CONTAINER="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data 2>/dev/null || true)"
+          PLIST="$CONTAINER/Library/Preferences/$BUNDLE_ID.plist"
+          if [ -f "$PLIST" ]; then
+            python3 - "$PLIST" <<'PY'
+          import json, plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              pl = plistlib.load(f)
+          raw = pl.get("ruodian.camera.credentials.v1")
+          if not raw:
+              print("CREDENTIAL_PERSIST_NOT_FOUND")
+              sys.exit(1)
+          obj = json.loads(raw)
+          cams = obj.get("cameras", [])
+          creds = obj.get("credentials", [])
+          snap_cam = [c for c in cams if c.get("verifiedBy") == "snapshot" and c.get("password") == "12345"]
+          hik_cred = [c for c in creds if c.get("brandKey") == "hik" and c.get("username") == "admin" and c.get("password") == "12345" and c.get("successCount", 0) >= 1]
+          print("CREDENTIAL_PERSIST cameras=%d credentials=%d snap_cam=%d hik_cred=%d" % (len(cams), len(creds), len(snap_cam), len(hik_cred)))
+          if not snap_cam or not hik_cred:
+              sys.exit(1)
+          print("CREDENTIAL_PERSIST_VERIFIED")
+          PY
+          else
+            echo "CREDENTIAL_PERSIST_PLIST_MISSING $PLIST"
+            exit 1
+          fi
+          mkdir -p build/snapshot
+          echo "=== credential library page ==="
+          run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen credvault || true
+          for i in 1 2 3; do
+            sleep 2
+            run_lim 10 xcrun simctl io "$UDID" screenshot "build/snapshot/credvault-$i.png" >/dev/null 2>&1 || true
+            echo "CREDVAULT SHOT $i bytes=$(stat -f%z "build/snapshot/credvault-$i.png" 2>/dev/null || echo 0)"
+          done
           echo "=== snapshot failure view (closed HTTP port 18099) ==="
           run_lim 20 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" -screen snapshot -snapip 127.0.0.1 -snapport 18099 -snapvendor Hikvision -snapmodel DS-2CD2T47WD-L -snapauto 1 || true
           for i in 1 2 3; do

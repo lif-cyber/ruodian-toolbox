@@ -11,6 +11,7 @@ struct RtspPrefill: Identifiable {
     var vendor: String? = nil
     var model: String? = nil
     var source: String = ""
+    var mac: String? = nil
 }
 
 // MARK: - RTSP 取流测试
@@ -25,19 +26,28 @@ struct RtspTesterView: View {
     @State private var showPassword = false
     @State private var elapsed: String = ""
     @State private var livePrefill: LivePlayerPrefill? = nil
+    @State private var savedHint: String = ""
     private let prefillName: String?
     private let prefillVendor: String?
     private let prefillModel: String?
     private let prefillSource: String
+    private let prefillIP: String?
+    private let prefillMAC: String?
 
     init(prefill: RtspPrefill? = nil) {
         self.prefillName = prefill?.templateName
         self.prefillVendor = prefill?.vendor
         self.prefillModel = prefill?.model
         self.prefillSource = prefill?.source ?? ""
+        self.prefillIP = prefill?.ip
+        self.prefillMAC = prefill?.mac
         if let p = prefill {
-            let path = RtspTemplates.applyPlaceholders(p.path, username: "admin", password: "")
-            _urlText = State(initialValue: "rtsp://\(p.ip):\(p.port)\(path)")
+            let saved = CameraCredentialVault.shared.camera(ip: p.ip, mac: p.mac)
+            let port = saved?.rtspPort ?? p.port
+            let path = saved?.rtspPath ?? RtspTemplates.applyPlaceholders(p.path, username: "admin", password: "")
+            _urlText = State(initialValue: "rtsp://\(p.ip):\(port)\(path)")
+            _username = State(initialValue: saved?.username ?? "admin")
+            _password = State(initialValue: saved?.password ?? "")
         } else {
             _urlText = State(initialValue: "rtsp://192.168.1.64:554/Streaming/Channels/101")
         }
@@ -61,7 +71,7 @@ struct RtspTesterView: View {
             NavigationStack {
                 RtspPlayerView(initialURL: p.url, username: p.username, password: p.password,
                                prefillName: p.title, vendor: p.vendor, model: p.model, source: p.source,
-                               autoStart: true)
+                               autoStart: true, deviceIP: p.ip, deviceMAC: p.mac)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("关闭") { livePrefill = nil }
@@ -74,7 +84,7 @@ struct RtspTesterView: View {
     private var inputCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let n = prefillName {
-                Text("已按摄像头识别的品牌自动填好地址（\(n)），输入账号密码后点测试。")
+                Text("已按摄像头识别的品牌自动填好地址（\(n)）\(hasSavedCredential ? "，并带入已记住的账号密码" : "")。点「开始测试」，成功后可直接看实时画面。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -115,7 +125,7 @@ struct RtspTesterView: View {
             ActionButton(title: testing ? "测试中…" : "开始测试", icon: "play.circle.fill", disabled: testing) {
                 Task { await runTest() }
             }
-            Text("留空用户名密码 = 不带认证直接测试；海康/大华常见为 Basic 或 Digest 认证，账号密码一般就是摄像头激活时设置的。")
+            Text("留空用户名密码 = 不带认证直接测试；海康/大华常见为 Basic 或 Digest 认证。测试成功后会自动记住这台摄像头的账号密码，并计入对应品牌的密码库。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -187,9 +197,21 @@ struct RtspTesterView: View {
                 }
             }
 
+            if !savedHint.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(AppTheme.green)
+                    Text(savedHint).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppTheme.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
             Button {
                 livePrefill = LivePlayerPrefill(url: r.url, username: username, password: password, title: "RTSP 测试结果",
-                                                vendor: prefillVendor, model: prefillModel, source: prefillSource)
+                                                vendor: prefillVendor, model: prefillModel, source: prefillSource,
+                                                ip: prefillIP, mac: prefillMAC)
             } label: {
                 Label("看实时画面", systemImage: "play.circle.fill")
                     .font(.subheadline.weight(.semibold))
@@ -247,6 +269,11 @@ struct RtspTesterView: View {
         .card()
     }
 
+    private var hasSavedCredential: Bool {
+        guard let ip = prefillIP else { return false }
+        return CameraCredentialVault.shared.camera(ip: ip, mac: prefillMAC) != nil
+    }
+
     private var hostPortText: String {
         guard let p = RtspClient.normalizeURL(urlText) else { return "RTSP 端口" }
         return "\(p.host):\(p.port)"
@@ -257,6 +284,7 @@ struct RtspTesterView: View {
         result = nil
         errorText = nil
         elapsed = ""
+        savedHint = ""
         testing = true
         let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let patched = RtspTemplates.patchCredentialsInURL(urlText, username: u, password: password)
@@ -266,7 +294,24 @@ struct RtspTesterView: View {
         elapsed = String(format: "%.2f 秒", Date().timeIntervalSince(t0))
         testing = false
         switch r {
-        case .success(let res): result = res
+        case .success(let res):
+            result = res
+            let auth = res.authMode.trimmingCharacters(in: .whitespacesAndNewlines)
+            let authNone = auth.lowercased() == "无认证"
+            let meaningful = !password.isEmpty || (!u.isEmpty && u.lowercased() != "admin")
+            if !authNone || meaningful {
+                let brand = RtspTemplates.brandKey(vendor: prefillVendor, source: prefillSource, model: prefillModel)
+                let host = prefillIP ?? RtspClient.normalizeURL(patched)?.host ?? ""
+                let vault = CameraCredentialVault.shared
+                vault.recordCredentialSuccess(brandKey: brand, username: u, password: password, countAttempt: true)
+                vault.recordCameraSuccess(
+                    host: host, mac: prefillMAC, rtspURL: patched,
+                    username: u, password: password,
+                    vendor: prefillVendor, model: prefillModel, source: prefillSource,
+                    brandKey: brand, verifiedBy: "rtsp-test"
+                )
+                savedHint = "已记住这台摄像头的账号密码并计入密码库，下次扫描到它可直接带出。"
+            }
         case .failure(let err): errorText = err.errorDescription ?? "未知错误"
         }
     }

@@ -65,6 +65,7 @@ struct SnapshotRequest {
     var vendor: String? = nil
     var model: String? = nil
     var source: String = ""
+    var mac: String? = nil
     var timeout: TimeInterval = 4.2
     var maxCandidates: Int = 6
 }
@@ -93,6 +94,8 @@ struct SnapshotSuccess {
     let matchedUsername: String?
     let matchedPassword: String?
     let usedDefaultCredential: Bool
+    /// 自动匹配的账号是否为公开出厂默认密码（false = 来自本机密码库的已验证密码）
+    let matchedIsBuiltin: Bool
     let triedDefaultCredentials: [String]
     let fetchedAt: Date
 }
@@ -261,6 +264,7 @@ private struct SnapshotCredential {
     let username: String
     let password: String
     let isDefault: Bool
+    let isBuiltin: Bool
 
     var display: String {
         if username.isEmpty { return "未登录" }
@@ -327,21 +331,21 @@ enum SnapshotClient {
         var credentials: [SnapshotCredential] = []
         var triedDefaults: [String] = []
 
-        let defaults = RtspTemplates.defaultCredentials(vendor: request.vendor, source: request.source, model: request.model)
+        let vaultCandidates = CameraCredentialVault.shared.candidates(brandKey: brandKey)
         if userProvided {
             let u = enteredUser.isEmpty ? "admin" : enteredUser
-            credentials.append(SnapshotCredential(username: u, password: request.password, isDefault: false))
-            for d in defaults where credentials.count < RtspTemplates.maxDefaultCredentialAttempts + 1 {
-                if d.username == u && d.password == request.password { continue }
-                credentials.append(SnapshotCredential(username: d.username, password: d.password, isDefault: true))
+            credentials.append(SnapshotCredential(username: u, password: request.password, isDefault: false, isBuiltin: false))
+            for c in vaultCandidates where credentials.count < RtspTemplates.maxDefaultCredentialAttempts + 1 {
+                if c.username == u && c.password == request.password { continue }
+                credentials.append(SnapshotCredential(username: c.username, password: c.password, isDefault: true, isBuiltin: c.isBuiltin))
             }
-        } else if !defaults.isEmpty {
-            for d in defaults {
-                credentials.append(SnapshotCredential(username: d.username, password: d.password, isDefault: true))
+        } else if !vaultCandidates.isEmpty {
+            for c in vaultCandidates {
+                credentials.append(SnapshotCredential(username: c.username, password: c.password, isDefault: true, isBuiltin: c.isBuiltin))
             }
         } else {
-            // 萤石 / 乐橙没有公开固定默认密码：只发一次不带认证的请求，收到 401 就提示用户输入机身验证码，避免盲试锁定
-            credentials.append(SnapshotCredential(username: "", password: "", isDefault: false))
+            // 萤石 / 乐橙等没有公开固定默认密码，且密码库也无已验证密码：只发一次不带认证的请求，收到 401 就提示用户输入机身验证码，避免盲试锁定
+            credentials.append(SnapshotCredential(username: "", password: "", isDefault: false, isBuiltin: false))
         }
 
         var attempts: [SnapshotAttempt] = []
@@ -369,6 +373,9 @@ enum SnapshotClient {
 
             for cred in credentials {
                 let t0 = Date()
+                let attemptRecorded = CameraCredentialVault.shared.recordAttempt(
+                    brandKey: brandKey, username: cred.username, password: cred.password
+                )
                 let attempt = await performSingle(candidate: candidate, url: url, credential: cred, timeout: request.timeout)
                 let took = Date().timeIntervalSince(t0)
                 switch attempt {
@@ -376,6 +383,19 @@ enum SnapshotClient {
                     let matched = cred.isDefault ? cred.display : nil
                     var tried = triedDefaults
                     if cred.isDefault && !tried.contains(cred.display) { tried.append(cred.display) }
+                    let hasCredential = !cred.username.isEmpty || !cred.password.isEmpty
+                    if hasCredential {
+                        let vault = CameraCredentialVault.shared
+                        vault.recordCredentialSuccess(brandKey: brandKey, username: cred.username, password: cred.password,
+                                                      countAttempt: !attemptRecorded)
+                        let host = ip.isEmpty ? (URL(string: urlString)?.host ?? "") : ip
+                        vault.recordCameraSuccess(
+                            host: host, mac: request.mac, rtspURL: nil,
+                            username: cred.username, password: cred.password,
+                            vendor: request.vendor, model: request.model, source: request.source,
+                            brandKey: brandKey, verifiedBy: "snapshot"
+                        )
+                    }
                     let success = SnapshotSuccess(
                         data: data, imageKind: kind, candidate: candidate, url: urlString, status: status,
                         elapsed: Date().timeIntervalSince(started), authMode: authMode,
@@ -383,6 +403,7 @@ enum SnapshotClient {
                         matchedUsername: cred.isDefault ? cred.username : nil,
                         matchedPassword: cred.isDefault ? cred.password : nil,
                         usedDefaultCredential: cred.isDefault,
+                        matchedIsBuiltin: cred.isBuiltin,
                         triedDefaultCredentials: tried, fetchedAt: Date()
                     )
                     attempts.append(SnapshotAttempt(candidateName: candidate.name, path: candidate.path, url: urlString,
@@ -496,7 +517,7 @@ enum SnapshotClient {
         } else if !authFailures.isEmpty {
             let defaults = triedDefaults
             if !defaults.isEmpty {
-                lines.append("需要登录，已自动尝试 \(defaults.count) 个公开默认账号（\(defaults.joined(separator: "、"))）仍被拒绝（401）。")
+                lines.append("需要登录，已自动尝试 \(defaults.count) 个公开默认/密码库账号（\(defaults.joined(separator: "、"))）仍被拒绝（401）。")
             } else {
                 lines.append("接口需要登录（401），但没有可用的账号密码。")
             }

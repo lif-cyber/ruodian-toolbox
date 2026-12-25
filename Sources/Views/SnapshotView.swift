@@ -12,6 +12,7 @@ struct SnapshotPrefill: Identifiable {
     var vendor: String? = nil
     var model: String? = nil
     var source: String = ""
+    var mac: String? = nil
     var autoStart: Bool = false
     var originNote: String? = nil
 }
@@ -35,6 +36,7 @@ struct SnapshotView: View {
     private let prefillVendor: String?
     private let prefillModel: String?
     private let prefillSource: String
+    private let prefillMAC: String?
     private let originNote: String?
     private let autoStart: Bool
 
@@ -46,6 +48,7 @@ struct SnapshotView: View {
         self.prefillVendor = prefill.vendor
         self.prefillModel = prefill.model
         self.prefillSource = prefill.source
+        self.prefillMAC = prefill.mac
         self.originNote = prefill.originNote
         self.autoStart = autoStart ?? prefill.autoStart
     }
@@ -192,21 +195,37 @@ struct SnapshotView: View {
             }
 
             if success.usedDefaultCredential, let m = success.matchedCredential {
+                let builtin = success.matchedIsBuiltin
+                let tone = builtin ? AppTheme.orange : AppTheme.green
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Image(systemName: "key.fill").foregroundStyle(AppTheme.orange)
-                        Text("已自动匹配出厂默认账号：\(m)")
+                        Image(systemName: builtin ? "key.fill" : "checkmark.shield.fill").foregroundStyle(tone)
+                        Text(builtin ? "已自动匹配出厂默认账号：\(m)" : "已自动匹配密码库已验证账号：\(m)")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(AppTheme.orange)
+                            .foregroundStyle(tone)
                     }
-                    Text("这台摄像头仍在使用公开的默认密码，建议尽快在摄像头后台修改密码。")
+                    Text(builtin
+                         ? "这台摄像头仍在使用公开的默认密码，建议尽快在摄像头后台修改密码。"
+                         : "该账号密码来自本机密码库，按品牌成功率优先尝试；下次扫描这台摄像头会自动带入。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(tone.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            if success.authMode.trimmingCharacters(in: .whitespacesAndNewlines) != "无认证" {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(AppTheme.green)
+                    Text("已记住账号密码并计入密码库，下次识别到同一台摄像头会自动带入并优先尝试。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppTheme.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             Text("这是单帧抓拍，不是实时视频；画面不会自动刷新，需要最新画面请点「重新抓拍」。")
@@ -433,6 +452,7 @@ struct SnapshotView: View {
             vendor: prefillVendor,
             model: prefillModel,
             source: prefillSource,
+            mac: prefillMAC,
             timeout: 4.2
         )
 
@@ -473,7 +493,7 @@ struct SnapshotView: View {
 
     private func authDescription(_ s: SnapshotSuccess) -> String {
         if s.usedDefaultCredential, let m = s.matchedCredential {
-            return "\(s.authMode) · 自动匹配 \(m)"
+            return "\(s.authMode) · \(s.matchedIsBuiltin ? "自动匹配默认" : "自动匹配密码库") \(m)"
         }
         if s.authMode == "无认证" { return "无认证" }
         return s.authMode

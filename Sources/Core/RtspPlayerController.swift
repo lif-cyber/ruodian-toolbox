@@ -30,6 +30,10 @@ final class RtspPlayerController: ObservableObject {
     @Published private(set) var matchedCredential: String = ""
     @Published private(set) var matchedUsername: String = ""
     @Published private(set) var matchedPassword: String = ""
+    /// 自动匹配到的密码是否为公开出厂默认密码（false 表示来自本机密码库里已验证过的密码）
+    @Published private(set) var matchedCredentialIsBuiltin: Bool = true
+    /// 成功出画面并记住账号密码后的提示
+    @Published private(set) var savedNotice: String = ""
 
     private weak var displayLayer: AVSampleBufferDisplayLayer?
     private var stream: RtspLiveStream?
@@ -45,11 +49,15 @@ final class RtspPlayerController: ObservableObject {
     private var activeUsername: String = ""
     private var activePassword: String = ""
 
-    // 出厂默认账号自动尝试上下文
-    private var defaultCredCandidates: [RtspDefaultCredential] = []
+    // 出厂默认 / 密码库账号自动尝试上下文
+    private var defaultCredCandidates: [CameraCredentialVault.CredentialCandidate] = []
     private var defaultCredIndex = 0
     private var defaultCredStartTime = Date()
     private var usingDefaultCredential = false
+    private var activeCredentialIsBuiltin = true
+    private var activeAttemptAlreadyCounted = false
+    private var deviceMAC: String? = nil
+    private var deviceIP: String? = nil
     private var credentialVendor: String? = nil
     private var credentialModel: String? = nil
     private var credentialSource: String = ""
@@ -83,7 +91,8 @@ final class RtspPlayerController: ObservableObject {
     }
 
     func start(urlString: String, username: String, password: String,
-               vendor: String? = nil, model: String? = nil, source: String = "") {
+               vendor: String? = nil, model: String? = nil, source: String = "",
+               ip: String? = nil, mac: String? = nil) {
         let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let patched = RtspTemplates.patchCredentialsInURL(urlString, username: u, password: password)
         activeUsername = u
@@ -96,15 +105,24 @@ final class RtspPlayerController: ObservableObject {
         matchedCredential = ""
         matchedUsername = ""
         matchedPassword = ""
+        matchedCredentialIsBuiltin = true
+        savedNotice = ""
         credentialVendor = vendor
         credentialModel = model
         credentialSource = source
+        deviceIP = ip
+        deviceMAC = mac
         let entered = RtspDefaultCredential(username: u, password: password)
-        defaultCredCandidates = RtspTemplates.defaultCredentials(vendor: vendor, source: source, model: model)
+        let brandKey = RtspTemplates.brandKey(vendor: vendor, source: source, model: model)
+        defaultCredCandidates = CameraCredentialVault.shared.candidates(brandKey: brandKey)
             .filter { !($0.username == entered.username && $0.password == entered.password) }
         defaultCredIndex = 0
         defaultCredStartTime = Date()
         usingDefaultCredential = false
+        activeCredentialIsBuiltin = true
+        activeAttemptAlreadyCounted = CameraCredentialVault.shared.recordAttempt(
+            brandKey: brandKey, username: entered.username, password: entered.password
+        )
         launchAttempt(urlString: patched, statusMessage: "正在连接摄像头…", isAuto: false)
     }
 
@@ -117,6 +135,13 @@ final class RtspPlayerController: ObservableObject {
         defaultCredCandidates = []
         defaultCredIndex = 0
         usingDefaultCredential = false
+        activeCredentialIsBuiltin = true
+        activeAttemptAlreadyCounted = false
+        resolvedURL = ""
+        matchedCredential = ""
+        matchedUsername = ""
+        matchedPassword = ""
+        savedNotice = ""
         resetDecoderState()
         displayLayer?.flush()
         state = .stopped
@@ -202,7 +227,7 @@ final class RtspPlayerController: ObservableObject {
         stream = nil
         let authProblem = isAuthError(message)
 
-        // 需要登录 / 账号密码不对：自动按识别到的品牌尝试公开的出厂默认账号（最多 3 个，每个只试一次）
+        // 需要登录 / 账号密码不对：自动按识别到的品牌尝试公开出厂默认账号 + 本机密码库里成功率高的密码（最多 3 个，每个只试一次）
         if authProblem,
            defaultCredIndex < defaultCredCandidates.count,
            Date().timeIntervalSince(defaultCredStartTime) < autoTimeBudget {
@@ -211,8 +236,13 @@ final class RtspPlayerController: ObservableObject {
             activeUsername = cred.username
             activePassword = cred.password
             usingDefaultCredential = true
+            activeCredentialIsBuiltin = cred.isBuiltin
+            activeAttemptAlreadyCounted = CameraCredentialVault.shared.recordAttempt(
+                brandKey: currentBrandKey, username: cred.username, password: cred.password
+            )
             let brand = credentialBrandName
-            let note = "需要登录，正在自动尝试\(brand)默认账号（\(defaultCredIndex)/\(defaultCredCandidates.count)）：\(cred.display)"
+            let sourceLabel = cred.isBuiltin ? "默认账号" : "密码库密码"
+            let note = "需要登录，正在自动尝试\(brand)\(sourceLabel)（\(defaultCredIndex)/\(defaultCredCandidates.count)）：\(cred.display)"
             launchAttempt(urlString: activeURL, statusMessage: note, isAuto: false)
             return
         }
@@ -237,7 +267,7 @@ final class RtspPlayerController: ObservableObject {
             var lines: [String] = []
             if triedDefaults > 0 {
                 let list = defaultCredCandidates.prefix(triedDefaults).map { $0.display }.joined(separator: "、")
-                lines.append("已自动尝试 \(triedDefaults) 个\(credentialBrandName)常见默认账号（\(list)）仍无法登录。")
+                lines.append("已自动尝试 \(triedDefaults) 个\(credentialBrandName)默认/密码库账号（\(list)）仍无法登录。")
             }
             let hint = RtspTemplates.credentialHint(for: credentialVendor, source: credentialSource, model: credentialModel)
             if !hint.isEmpty { lines.append(hint) }
@@ -261,8 +291,12 @@ final class RtspPlayerController: ObservableObject {
             || message.contains("401 Unauthorized")
     }
 
+    private var currentBrandKey: String {
+        RtspTemplates.brandKey(vendor: credentialVendor, source: credentialSource, model: credentialModel)
+    }
+
     private var credentialBrandName: String {
-        let key = RtspTemplates.brandKey(vendor: credentialVendor, source: credentialSource, model: credentialModel)
+        let key = currentBrandKey
         return key == "generic" ? "常见" : RtspTemplates.brandLabel(key)
     }
 
@@ -361,6 +395,31 @@ final class RtspPlayerController: ObservableObject {
                 matchedUsername = activeUsername
                 matchedPassword = activePassword
                 matchedCredential = "\(activeUsername) / \(activePassword.isEmpty ? "空密码" : activePassword)"
+                matchedCredentialIsBuiltin = activeCredentialIsBuiltin
+            }
+            let didAuth = !authModeText.isEmpty && authModeText != "无认证"
+            let hasMeaningfulCredential = !activePassword.isEmpty || (!activeUsername.isEmpty && activeUsername.lowercased() != "admin")
+            if didAuth || hasMeaningfulCredential || usingDefaultCredential {
+                let key = currentBrandKey
+                let vault = CameraCredentialVault.shared
+                if !activeAttemptAlreadyCounted {
+                    vault.recordAttempt(brandKey: key, username: activeUsername, password: activePassword)
+                }
+                vault.recordCredentialSuccess(brandKey: key, username: activeUsername, password: activePassword, countAttempt: false)
+                vault.recordCameraSuccess(
+                    host: deviceIP ?? "",
+                    mac: deviceMAC,
+                    rtspURL: activeURL,
+                    username: activeUsername,
+                    password: activePassword,
+                    vendor: credentialVendor,
+                    model: credentialModel,
+                    source: credentialSource,
+                    brandKey: key,
+                    verifiedBy: "live"
+                )
+                activeAttemptAlreadyCounted = true
+                savedNotice = "已记住账号 \(activeUsername)，下次识别到这台摄像头可直接看"
             }
         }
         decodedFrames += 1

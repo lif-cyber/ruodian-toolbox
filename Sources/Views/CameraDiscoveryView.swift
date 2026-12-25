@@ -15,6 +15,7 @@ struct CameraDiscoveryView: View {
     @State private var elapsed = ""
     @State private var webRequest: DeviceWebRequest? = nil
     @State private var cameraSheet: CameraSheet? = nil
+    @State private var credRevision = 0
 
     private enum CameraSheet: Identifiable {
         case rtsp(RtspPrefill)
@@ -48,6 +49,9 @@ struct CameraDiscoveryView: View {
         .navigationTitle("摄像头识别")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { prepare() }
+        .onReceive(NotificationCenter.default.publisher(for: .cameraCredentialsDidChange)) { _ in
+            credRevision += 1
+        }
         .sheet(item: $webRequest) { req in
             DeviceWebView(host: req.ip, ports: req.ports, vendor: req.vendor, model: req.model, source: req.source)
         }
@@ -64,10 +68,15 @@ struct CameraDiscoveryView: View {
                 }
             case .live(let p):
                 NavigationStack {
-                    let path = RtspTemplates.applyPlaceholders(p.path, username: "admin", password: "")
-                    RtspPlayerView(initialURL: "rtsp://\(p.ip):\(p.port)\(path)", username: "admin",
+                    let saved = CameraCredentialVault.shared.camera(ip: p.ip, mac: p.mac)
+                    let port = saved?.rtspPort ?? p.port
+                    let rawPath = saved?.rtspPath ?? p.path
+                    let u = saved?.username ?? "admin"
+                    let pw = saved?.password ?? ""
+                    let path = RtspTemplates.applyPlaceholders(rawPath, username: u, password: pw)
+                    RtspPlayerView(initialURL: "rtsp://\(p.ip):\(port)\(path)", username: u, password: pw,
                                    prefillName: p.templateName, vendor: p.vendor, model: p.model, source: p.source,
-                                   autoStart: true)
+                                   autoStart: true, deviceIP: p.ip, deviceMAC: p.mac)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("关闭") { cameraSheet = nil }
@@ -147,7 +156,8 @@ struct CameraDiscoveryView: View {
     }
 
     private func deviceRow(_ d: CameraDevice) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let saved = savedCredential(for: d)
+        return VStack(alignment: .leading, spacing: 10) {
             Button {
                 openLive(d)
             } label: {
@@ -168,6 +178,14 @@ struct CameraDiscoveryView: View {
                         Text(d.ip)
                             .font(.system(.body, design: .monospaced).weight(.semibold))
                         Spacer()
+                        if saved != nil {
+                            Text("已记密码")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(AppTheme.green.opacity(0.14), in: Capsule())
+                                .foregroundStyle(AppTheme.green)
+                        }
                         ForEach(sourceTags(d.source), id: \.self) { tag in
                             Text(tag)
                                 .font(.caption2.weight(.semibold))
@@ -199,6 +217,15 @@ struct CameraDiscoveryView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
+                        if let s = saved {
+                            HStack(spacing: 4) {
+                                Image(systemName: "key.fill").font(.caption2).foregroundStyle(AppTheme.green)
+                                Text("已记住 \(s.username) / \(s.password.isEmpty ? "空密码" : "••••••") · \(s.verifiedByLabel)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
                     }
                 }
                 .contentShape(Rectangle())
@@ -222,7 +249,8 @@ struct CameraDiscoveryView: View {
                 Button {
                     openLive(d)
                 } label: {
-                    Label("看实时画面", systemImage: "play.circle.fill")
+                    Label(saved != nil ? "直接看（已记密码）" : "看实时画面",
+                          systemImage: saved != nil ? "bolt.circle.fill" : "play.circle.fill")
                         .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
@@ -303,10 +331,10 @@ struct CameraDiscoveryView: View {
     private var tipsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("识别到设备后能做什么").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            Text("• 点「看实时画面」或设备卡片：按识别到的品牌自动套用 RTSP 地址（海康 / 大华 / 水星·TP-LINK / 宇视 / 萤石 / 乐橙 / 雄迈·乔安 / 天视通 / 天地伟业 / 有看头 / Reolink 等 11 类），输入账号密码后直接在 App 内解码显示摄像头画面（不依赖网页插件，支持 H.264 / H.265）；模板不对会自动逐个尝试常见地址。")
+            Text("• 点「看实时画面」或设备卡片：按识别到的品牌自动套用 RTSP 地址（海康 / 大华 / 水星·TP-LINK / 宇视 / 萤石 / 乐橙 / 雄迈·乔安 / 天视通 / 天地伟业 / 有看头 / Reolink 等 11 类），输入账号密码后直接在 App 内解码显示摄像头画面（不依赖网页插件，支持 H.264 / H.265）；模板不对会自动逐个尝试常见地址。成功出画面后会记住这台摄像头的账号密码，并在品牌密码库累计成功率——下次识别到它显示「已记密码」，点「直接看（已记密码）」不用再输。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("• 点「抓 HTTP 快照」：RTSP 554 端口没开、提示 Connection refused 时的单帧兜底。按品牌自动尝试常见 HTTP 快照路径（海康/萤石 ISAPI、大华/乐橙 CGI、水星/TP-LINK 等），支持 Basic/Digest 认证，留空密码会自动试公开默认账号；只抓一张图，不依赖 554。")
+            Text("• 点「抓 HTTP 快照」：RTSP 554 端口没开、提示 Connection refused 时的单帧兜底。按品牌自动尝试常见 HTTP 快照路径（海康/萤石 ISAPI、大华/乐橙 CGI、水星/TP-LINK 等），支持 Basic/Digest 认证，留空密码会按品牌优先试密码库里成功率高的已验证密码，再试公开默认账号；只抓一张图，不依赖 554。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text("• 萤石 / CS- 型号经常默认关闭 RTSP 和本地快照：先看卡片上的提示，或去「萤石云视频」App → 我的 → 工具 → 局域网设备预览 → 设置 → 更多设置 → 本地服务开关里打开 RTSP。")
@@ -335,6 +363,11 @@ struct CameraDiscoveryView: View {
         webRequest = DeviceWebRequest(ip: d.ip, ports: ports, vendor: d.vendor, model: d.model, source: d.source)
     }
 
+    private func savedCredential(for d: CameraDevice) -> SavedCameraCredential? {
+        _ = credRevision
+        return CameraCredentialVault.shared.camera(ip: d.ip, mac: d.mac)
+    }
+
     private func openRTSP(_ d: CameraDevice) {
         let path = RtspTemplates.path(for: d.vendor, source: d.source, model: d.model)
         cameraSheet = .rtsp(RtspPrefill(
@@ -344,7 +377,8 @@ struct CameraDiscoveryView: View {
             path: path,
             vendor: d.vendor,
             model: d.model,
-            source: d.source
+            source: d.source,
+            mac: d.mac
         ))
     }
 
@@ -357,7 +391,8 @@ struct CameraDiscoveryView: View {
             path: path,
             vendor: d.vendor,
             model: d.model,
-            source: d.source
+            source: d.source,
+            mac: d.mac
         ))
     }
 
@@ -375,14 +410,16 @@ struct CameraDiscoveryView: View {
             }
         }()
         let note = [d.model, brand].compactMap { $0 }.joined(separator: " · ")
+        let saved = savedCredential(for: d)
         cameraSheet = .snapshot(SnapshotPrefill(
             ip: d.ip,
             port: d.httpPort ?? 80,
-            username: "admin",
-            password: "",
+            username: saved?.username ?? "admin",
+            password: saved?.password ?? "",
             vendor: d.vendor,
             model: d.model,
             source: d.source,
+            mac: d.mac,
             autoStart: true,
             originNote: note.isEmpty ? nil : note
         ))

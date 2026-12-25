@@ -45,6 +45,8 @@ struct LivePlayerPrefill: Identifiable {
     var vendor: String? = nil
     var model: String? = nil
     var source: String = ""
+    var ip: String? = nil
+    var mac: String? = nil
 }
 
 // MARK: - 实时画面页面
@@ -61,10 +63,13 @@ struct RtspPlayerView: View {
     private let prefillVendor: String?
     private let prefillModel: String?
     private let prefillSource: String
+    private let prefillIP: String?
+    private let prefillMAC: String?
     private let autoStart: Bool
 
     init(initialURL: String, username: String = "", password: String = "", prefillName: String? = nil,
-         vendor: String? = nil, model: String? = nil, source: String = "", autoStart: Bool = true) {
+         vendor: String? = nil, model: String? = nil, source: String = "", autoStart: Bool = true,
+         deviceIP: String? = nil, deviceMAC: String? = nil) {
         _urlText = State(initialValue: initialURL)
         _username = State(initialValue: username)
         _password = State(initialValue: password)
@@ -72,6 +77,8 @@ struct RtspPlayerView: View {
         self.prefillVendor = vendor
         self.prefillModel = model
         self.prefillSource = source
+        self.prefillIP = deviceIP
+        self.prefillMAC = deviceMAC
         self.autoStart = autoStart
     }
 
@@ -253,11 +260,15 @@ struct RtspPlayerView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Image(systemName: "key.fill").foregroundStyle(AppTheme.orange)
-                        Text("已自动匹配出厂默认账号：\(controller.matchedCredential)")
+                        Text(controller.matchedCredentialIsBuiltin
+                             ? "已自动匹配出厂默认账号：\(controller.matchedCredential)"
+                             : "已自动匹配密码库账号：\(controller.matchedCredential)")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(AppTheme.orange)
                     }
-                    Text("这台摄像头仍在使用公开的默认密码，建议尽快在摄像头后台修改密码。")
+                    Text(controller.matchedCredentialIsBuiltin
+                         ? "这台摄像头仍在使用公开的默认密码，建议尽快在摄像头后台修改密码。"
+                         : "该账号密码来自本机密码库，已自动填入并优先尝试；下次扫描这台摄像头会直接使用。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -265,6 +276,18 @@ struct RtspPlayerView: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            if !controller.savedNotice.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(AppTheme.green)
+                    Text(controller.savedNotice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppTheme.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             if !controller.codecText.isEmpty { KVRow(k: "视频编码", v: controller.codecText) }
             if !controller.resolutionText.isEmpty { KVRow(k: "分辨率", v: controller.resolutionText) }
@@ -313,7 +336,7 @@ struct RtspPlayerView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
 
-            Text("连不上时 App 会自动挨个尝试常见品牌地址；需要登录或密码不对时，会按品牌自动尝试公开的出厂默认账号（最多 3 个）。也可以点下面「全部品牌模板」手动选，或把摄像头型号和报错文字发给我。")
+            Text("连不上时 App 会自动挨个尝试常见品牌地址；需要登录或密码不对时，会按品牌优先尝试密码库里成功率高的已验证密码，再试公开的出厂默认账号（最多 3 个）。也可以点下面「全部品牌模板」手动选，或把摄像头型号和报错文字发给我。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -343,6 +366,7 @@ struct RtspPlayerView: View {
             vendor: prefillVendor,
             model: prefillModel,
             source: prefillSource,
+            mac: prefillMAC,
             autoStart: !host.isEmpty,
             originNote: note.isEmpty ? nil : note
         )
@@ -398,7 +422,7 @@ struct RtspPlayerView: View {
                     startPlayback()
                 }
             }
-            Text("账号密码一般就是摄像头激活时设置的（默认用户常为 admin）。留空或密码不对时，会自动按识别到的品牌尝试公开的出厂默认账号（最多 3 个，每个只试一次）。画面只在本机实时显示，不录音、不录像、不上传。")
+            Text("账号密码一般就是摄像头激活时设置的（默认用户常为 admin）。留空或密码不对时，会按识别到的品牌优先尝试密码库里成功率高的密码，再试公开的出厂默认账号（最多 3 个，每个只试一次）。成功出画面后会记住这台摄像头的账号密码，下次扫描到它可直接看。画面只在本机实时显示，不录音、不录像、不上传。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -423,7 +447,7 @@ struct RtspPlayerView: View {
                 .font(.caption).foregroundStyle(.secondary)
             Text("• 一直转圈或提示等待画面：先点上面「子码流」模板，分辨率低、带宽小，出画面最快。")
                 .font(.caption).foregroundStyle(.secondary)
-            Text("• 不知道账号密码：直接留空点「连接画面」，App 会按品牌自动试公开的出厂默认账号（如海康 admin / 12345、大华 admin / admin、水星·TP-LINK admin / admin，最多 3 个）；匹配成功会自动填回账号密码并提示修改默认密码。")
+            Text("• 不知道账号密码：直接留空点「连接画面」，App 会按品牌优先尝试密码库里成功率高的已验证密码，再试公开的出厂默认账号（如海康 admin / 12345、大华 admin / admin、水星·TP-LINK admin / admin，最多 3 个）；匹配成功会自动填回账号密码。成功出画面后会记住账号密码，下次扫描到同一台摄像头可直接看。")
                 .font(.caption).foregroundStyle(.secondary)
             Text("• 提示 401 / 用户名或密码不对：通常是摄像头激活时改过密码；用网页后台能登录的账号密码，或看机身标签。萤石密码是机身验证码，乐橙密码在 Imou Life 的 RTSP 设置里。连续失败请先确认密码，不要反复重试以免设备锁定。")
                 .font(.caption).foregroundStyle(.secondary)
@@ -448,6 +472,7 @@ struct RtspPlayerView: View {
         let url = RtspTemplates.patchCredentialsInURL(raw, username: u, password: password)
         if url != urlText { urlText = url }
         controller.start(urlString: url, username: u, password: password,
-                         vendor: prefillVendor, model: prefillModel, source: prefillSource)
+                         vendor: prefillVendor, model: prefillModel, source: prefillSource,
+                         ip: prefillIP, mac: prefillMAC)
     }
 }
